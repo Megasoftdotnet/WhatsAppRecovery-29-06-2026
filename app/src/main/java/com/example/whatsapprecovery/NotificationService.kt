@@ -1,11 +1,15 @@
 package com.example.whatsapprecovery
 
 import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -19,14 +23,97 @@ class NotificationService : NotificationListenerService() {
 
     private val TAG = "WhatsAppRecovery"
     private val serviceScope = CoroutineScope(Dispatchers.IO)
+    private var voiceObserver: WhatsAppMediaObserver? = null
+    private var voiceObserverBusiness: WhatsAppMediaObserver? = null
 
     companion object {
-        // 🛡️ ذاكرة ذكية تمنع تكرار الرسائل كلياً (Deduplication)
         private val processedMessages = mutableSetOf<String>()
+        private const val CHANNEL_ID = "RecoveryServiceChannel"
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannel()
+        startForeground(1, getForegroundNotification())
+        setupMediaObservers()
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "WhatsApp Recovery Service",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            val manager = getSystemService(NotificationManager::class.java)
+            manager?.createNotificationChannel(channel)
+        }
+    }
+
+    private fun getForegroundNotification(): Notification {
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("WhatsApp Recovery Running")
+            .setContentText("Watching for deleted messages and media...")
+            .setSmallIcon(android.R.drawable.ic_menu_save)
+            .build()
+    }
+
+    private fun setupMediaObservers() {
+        val paths = listOf(
+            Pair("/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes", "WhatsApp Voice Notes"),
+            Pair("/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Voice Notes", "WhatsApp Voice Notes")
+        )
+
+        paths.forEach { (path, folder) ->
+            if (File(path).exists()) {
+                val observer = WhatsAppMediaObserver(path, folder) { fullPath, _ ->
+                    handleMediaDiscovered(fullPath, folder)
+                }
+                observer.start()
+                if (path.contains("com.whatsapp.w4b")) voiceObserverBusiness = observer else voiceObserver = observer
+                Log.d(TAG, "Media Observer started for: $path")
+            }
+        }
+    }
+
+    private fun handleMediaDiscovered(fullPath: String, folderName: String) {
+        serviceScope.launch {
+            delay(1000) // Small delay to ensure file is written
+            val savedPath = copyFileToAppStorage(fullPath, folderName)
+            if (savedPath != null) {
+                val db = AppDatabase.getDatabase(applicationContext)
+                val msg = DeletedMessage(
+                    senderName = "WhatsApp Media",
+                    messageText = "🎙️ New Voice Note Caught",
+                    timestamp = System.currentTimeMillis(),
+                    messageType = "audioMessage",
+                    mediaFilePath = savedPath,
+                    isDeleted = false
+                )
+                db.messageDao().insertMessage(msg)
+                Log.d(TAG, "Voice Note captured via Observer: $savedPath")
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        voiceObserver?.stop()
+        voiceObserverBusiness?.stop()
+        super.onDestroy()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         return START_STICKY
+    }
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        Log.d(TAG, "Notification Listener Connected! ✅")
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        Log.d(TAG, "Notification Listener Disconnected! ❌")
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -37,66 +124,93 @@ class NotificationService : NotificationListenerService() {
         val packageName = sbn.packageName
         if (packageName != "com.whatsapp" && packageName != "com.whatsapp.w4b") return
 
-        if (sbn.isOngoing) return
+        // 🚫 بلوك للمكالمات كلياً
+        if (sbn.isOngoing == true) return
         val notification = sbn.notification ?: return
         if (notification.category == Notification.CATEGORY_CALL) return
 
         val extras = notification.extras ?: return
         val isViewOnce = extras.getBoolean("is_view_once", false)
 
-        // 🌟 إسم الشات الثابت (للتجميع بالواجهة الرئيسية بشكل مثالي)
+        // 🌟 إسم الشات الثابت والتنظيف من الأرقام (مثل: "Group (8 messages)")
         var chatTitle = extras.getString(Notification.EXTRA_TITLE) ?: "WhatsApp"
-        
-        // 🛡️ تنظيف إسم الشات من عدد الرسائل (مثل: "Group Name (8 messages)") لمنع التكرار وتشتت التجميع
-        chatTitle = chatTitle.replace(Regex("\\s\\(\\d+\\s[mM]essages?\\)"), "").trim()
+        chatTitle = chatTitle.replace(Regex("\\s\\(\\d+\\s[mM]essages?\\)"), "")
+            .replace(Regex("\\s\\(\\d+\\sرسائل\\)"), "").trim()
 
         val fallbackText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
 
-        val lowerFallback = fallbackText.lowercase()
-        if (lowerFallback.contains("new messages") ||
-            lowerFallback.contains("رسائل جديدة") ||
-            lowerFallback.matches(Regex(".*\\d+.*messages.*")) ||
-            fallbackText == "WhatsApp") {
+        // 🛑 فحص إذا كانت الرسالة "تم حذفها"
+        val deletedKeywords = listOf(
+            "this message was deleted", "تم حذف هذه الرسالة", 
+            "este mensaje fue eliminado", "ce message a été supprimé"
+        )
+        if (deletedKeywords.any { fallbackText.lowercase().contains(it) }) {
+            markLastMessageAsDeleted(chatTitle)
             return
         }
 
-        val messagesBundleArray = extras.getParcelableArray("android.messagingStyle")
+        // 📥 تجميع كل الرسائل بليستة واحدة لمعالجتها
+        val messagesToProcess = mutableListOf<Pair<String, Long>>()
 
-        if (messagesBundleArray != null && messagesBundleArray.isNotEmpty()) {
-            for (bundleObject in messagesBundleArray) {
-                val bundle = bundleObject as? Bundle ?: continue
+        // 1️⃣ المحاولة الأولى: قراءة الـ MessagingStyle (الطريقة الحديثة للجروبات)
+        val messagesArray = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+        if (messagesArray != null && messagesArray.isNotEmpty()) {
+            for (p in messagesArray) {
+                val b = p as? Bundle ?: continue
+                val text = b.getCharSequence("text")?.toString() ?: ""
+                val time = b.getLong("time", sbn.postTime)
 
-                val rawMessageText = bundle.get("text")?.toString() ?: ""
-                val timestamp = bundle.getLong("time", sbn.postTime)
+                if (text.isEmpty()) continue
 
-                if (rawMessageText.isEmpty()) continue
-
-                // 🌟 دمج إسم الشخص مع نص الرسالة فقط (ترك إسم الشات ثابت)
-                var finalMessageText = rawMessageText
-                val senderPerson = bundle.get("sender_person") as? android.app.Person
-                if (senderPerson != null && senderPerson.name != null) {
-                    val extractedName = senderPerson.name.toString()
-                    if (extractedName != chatTitle) finalMessageText = "$extractedName: $rawMessageText"
+                var finalMsg = text
+                val senderPerson = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    b.getParcelable("sender_person", android.app.Person::class.java)
                 } else {
-                    val bundleSender = bundle.get("sender")?.toString()
-                    if (bundleSender != null && bundleSender != chatTitle) finalMessageText = "$bundleSender: $rawMessageText"
+                    @Suppress("DEPRECATION")
+                    b.getParcelable("sender_person")
                 }
+                
+                val senderName = senderPerson?.name?.toString() ?: b.getCharSequence("sender")?.toString()
 
-                // 🛡️ المقارنة الذكية: نستخدم النص الخام والوقت والدردشة لمنع التكرار تماماً حتى لو تغير عنوان الإشعار
-                val uniqueKey = "$chatTitle-$timestamp-$rawMessageText"
-                if (processedMessages.contains(uniqueKey)) continue
-
-                processedMessages.add(uniqueKey)
-                if (processedMessages.size > 1000) processedMessages.clear()
-
-                // إرسال الإسم الثابت + الرسالة المدمجة
-                processIncomingMessage(chatTitle, finalMessageText, timestamp, isViewOnce)
+                if (senderName != null && senderName != chatTitle && senderName != "You" && senderName != "أنت") {
+                    finalMsg = "$senderName: $text"
+                }
+                messagesToProcess.add(Pair(finalMsg, time))
             }
-        } else {
-            var finalMessageText = fallbackText
+        }
+        // 2️⃣ المحاولة الثانية: قراءة الـ InboxStyle (طريقة شاومي البديلة للجروبات)
+        else {
+            val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            if (lines != null && lines.isNotEmpty()) {
+                for (line in lines) {
+                    messagesToProcess.add(Pair(line.toString(), sbn.postTime))
+                }
+            }
+            // 3️⃣ المحاولة الثالثة: النص العادي (للشات الفردي)
+            else if (fallbackText.isNotEmpty()) {
+                messagesToProcess.add(Pair(fallbackText, sbn.postTime))
+            }
+        }
 
-            // معالجة الجروبات القديمة إذا كانت بصيغة "إسم: رسالة"
-            if (finalMessageText.contains(":") && !finalMessageText.startsWith("🎙️")) {
+        // 🚀 معالجة وفلترة الرسائل اللي جمعناها
+        for ((rawText, timestamp) in messagesToProcess) {
+            val lowerText = rawText.lowercase()
+
+            // 🚫 فلتر ذكي لتجاهل الملخصات المزعجة
+            if (lowerText.contains("new messages") ||
+                lowerText.contains("رسائل جديدة") ||
+                lowerText.matches(Regex(".*\\d+.*messages.*")) ||
+                rawText == "WhatsApp" ||
+                lowerText.contains("calling...") ||
+                lowerText.contains("ringing...")
+            ) {
+                continue
+            }
+
+            var finalMessageText = rawText
+
+            // تنسيق إسم المرسل للجروبات إذا إجت من الـ Lines
+            if (finalMessageText.contains(":") && !finalMessageText.startsWith("🎙️") && !finalMessageText.startsWith("http")) {
                 val split = finalMessageText.split(":", limit = 2)
                 val possibleSender = split[0].trim()
                 if (possibleSender != chatTitle) {
@@ -104,13 +218,15 @@ class NotificationService : NotificationListenerService() {
                 }
             }
 
-            if (finalMessageText.isNotEmpty()) {
-                val uniqueKey = "$chatTitle-${sbn.postTime}-$fallbackText"
-                if (!processedMessages.contains(uniqueKey)) {
-                    processedMessages.add(uniqueKey)
-                    processIncomingMessage(chatTitle, finalMessageText, sbn.postTime, isViewOnce)
-                }
-            }
+            // 🛡️ حماية التكرار الذكية
+            val uniqueKey = "$chatTitle-$timestamp-$finalMessageText"
+            if (processedMessages.contains(uniqueKey)) continue
+
+            processedMessages.add(uniqueKey)
+            if (processedMessages.size > 1000) processedMessages.clear() // تنظيف الذاكرة
+
+            // إرسال الرسالة للداتا بيز
+            processIncomingMessage(chatTitle, finalMessageText, timestamp, isViewOnce)
         }
     }
 
@@ -133,24 +249,24 @@ class NotificationService : NotificationListenerService() {
 
             if (isVoice) {
                 messageType = "audioMessage"
-                delay(4000) // زيادة الانتظار قليلاً لضمان تحميل الملف
-                localPath = fetchLatestMediaFile("WhatsApp Voice Notes", ".opus")
+                delay(5000) // زيادة الانتظار لضمان نزول الملف
+                localPath = fetchLatestMediaFile("WhatsApp Voice Notes", ".opus") ?: fetchLatestMediaFile("WhatsApp Audio", ".opus")
             } else if (isImage) {
                 messageType = "imageMessage"
-                delay(3500)
+                delay(4000)
                 localPath = fetchLatestMediaFile("WhatsApp Images", ".jpg")
             } else if (isVideo) {
                 messageType = "videoMessage"
-                delay(5000)
+                delay(6000)
                 localPath = fetchLatestMediaFile("WhatsApp Video", ".mp4")
             }
+
+            val db = AppDatabase.getDatabase(applicationContext)
 
             if (localPath != null) {
                 val folderName = if (isVoice) "WhatsApp Voice Notes" else if (isImage) "WhatsApp Images" else "WhatsApp Video"
                 localPath = copyFileToAppStorage(localPath, folderName)
             }
-
-            val db = AppDatabase.getDatabase(applicationContext)
 
             val deletedMessage = DeletedMessage(
                 id = 0,
@@ -170,15 +286,30 @@ class NotificationService : NotificationListenerService() {
         }
     }
 
+    private fun markLastMessageAsDeleted(chatTitle: String) {
+        serviceScope.launch(Dispatchers.IO) {
+            val db = AppDatabase.getDatabase(applicationContext)
+            val lastMessage = db.messageDao().getLatestActiveMessageFromSender(chatTitle)
+            if (lastMessage != null) {
+                db.messageDao().updateMessage(lastMessage.copy(isDeleted = true))
+                Log.d(TAG, "Message marked as DELETED for $chatTitle")
+            }
+        }
+    }
+
     private fun fetchLatestMediaFile(folderName: String, extension: String): String? {
         val pathsToTry = mutableListOf(
             "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/$folderName",
             "/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/$folderName",
             "/storage/emulated/0/WhatsApp/Media/$folderName",
-            "/storage/emulated/0/WhatsApp Business/Media/$folderName",
-            "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes",
-            "/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Voice Notes"
+            "/storage/emulated/0/WhatsApp Business/Media/$folderName"
         )
+        
+        // Add specific voice note subfolder paths if they exist
+        if (folderName == "WhatsApp Voice Notes") {
+            pathsToTry.add("/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes")
+            pathsToTry.add("/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Voice Notes")
+        }
 
         val allFiles = mutableListOf<File>()
 
@@ -186,7 +317,8 @@ class NotificationService : NotificationListenerService() {
             val dir = File(path)
             if (dir.exists() && dir.isDirectory) {
                 try {
-                    dir.walkTopDown().forEach { file ->
+                    // Search recursively but limit depth to avoid excessive work
+                    dir.walkTopDown().maxDepth(3).forEach { file ->
                         if (file.isFile && file.name.lowercase().endsWith(extension)) {
                             allFiles.add(file)
                         }
@@ -197,10 +329,18 @@ class NotificationService : NotificationListenerService() {
             }
         }
 
-        // نأخذ أحدث ملف تم تعديله في آخر 5 دقائق
+        // We take the latest modified file within the last 5 minutes (300,000 ms)
         val latestFile = allFiles.maxByOrNull { it.lastModified() }
-        if (latestFile != null && (System.currentTimeMillis() - latestFile.lastModified()) < 300000) {
-            return latestFile.absolutePath
+        if (latestFile != null) {
+            val age = System.currentTimeMillis() - latestFile.lastModified()
+            if (age < 300000) {
+                Log.d(TAG, "Found latest media: ${latestFile.absolutePath} (Age: ${age/1000}s)")
+                return latestFile.absolutePath
+            } else {
+                Log.d(TAG, "Found file but too old: ${latestFile.name} (Age: ${age/1000}s)")
+            }
+        } else {
+            Log.d(TAG, "No files found for $folderName with extension $extension")
         }
         return null
     }

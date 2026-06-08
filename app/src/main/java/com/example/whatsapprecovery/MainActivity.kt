@@ -68,6 +68,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         cbShowUnDeleted = findViewById(R.id.cbShowUnDeleted)
+        cbShowUnDeleted.isChecked = true // 🌟 Default to showing all messages
         recyclerView = findViewById(R.id.rvDeletedMessages)
 
         recyclerView.layoutManager = LinearLayoutManager(this)
