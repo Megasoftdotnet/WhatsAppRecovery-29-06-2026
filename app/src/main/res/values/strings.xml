@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">WhatsApp Recovery</string>
+    <string name="last_message_preview">Last message preview</string>
+    <string name="last_message_time">Last message time</string>
+</resources>
