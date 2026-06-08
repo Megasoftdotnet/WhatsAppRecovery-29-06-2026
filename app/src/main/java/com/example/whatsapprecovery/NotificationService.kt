@@ -6,143 +6,227 @@ import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
-import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.Date
+import java.io.FileInputStream
+import java.io.FileOutputStream
 
 class NotificationService : NotificationListenerService() {
 
     private val TAG = "WhatsAppRecovery"
     private val serviceScope = CoroutineScope(Dispatchers.IO)
 
+    companion object {
+        // 🛡️ ذاكرة ذكية تمنع تكرار الرسائل كلياً (Deduplication)
+        private val processedMessages = mutableSetOf<String>()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        return START_STICKY
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
 
         if (sbn == null) return
 
-        // 1️⃣ الفلترة: بدنا بس إشعارات الواتساب العادي والـ Business
         val packageName = sbn.packageName
         if (packageName != "com.whatsapp" && packageName != "com.whatsapp.w4b") return
 
-        val notification = sbn.notification
-        val extras = notification.extras ?: return
+        if (sbn.isOngoing) return
+        val notification = sbn.notification ?: return
+        if (notification.category == Notification.CATEGORY_CALL) return
 
-        // 2️⃣ الحل السحري لمنع ضياع الرسائل (فك دمج الإشعارات المجمّعة Grouped Notifications)
-        // بنقرأ الـ MessagingStyle اللي بيحتوي على مصفوفة كل الرسائل المدمجة ورا بعضها
+        val extras = notification.extras ?: return
+        val isViewOnce = extras.getBoolean("is_view_once", false)
+
+        // 🌟 إسم الشات الثابت (للتجميع بالواجهة الرئيسية بشكل مثالي)
+        val chatTitle = extras.getString(Notification.EXTRA_TITLE) ?: "WhatsApp"
+        val fallbackText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+
+        val lowerFallback = fallbackText.lowercase()
+        if (lowerFallback.contains("new messages") ||
+            lowerFallback.contains("رسائل جديدة") ||
+            lowerFallback.matches(Regex(".*\\d+.*messages.*")) ||
+            fallbackText == "WhatsApp") {
+            return
+        }
+
         val messagesBundleArray = extras.getParcelableArray("android.messagingStyle")
 
         if (messagesBundleArray != null && messagesBundleArray.isNotEmpty()) {
-            Log.d(TAG, "Detected grouped messages. Size: ${messagesBundleArray.size}")
-
             for (bundleObject in messagesBundleArray) {
                 val bundle = bundleObject as? Bundle ?: continue
 
-                // ✅ الطريقة البديلة والمضمونة لقط اسم المرسل من الـ Bundle المدمج دغري
-                val senderPerson = bundle.getParcelable<android.app.Person>("sender_person")
-                val senderName = senderPerson?.name?.toString()
-                    ?: bundle.getCharSequence("sender")?.toString()
-                    ?: "Unknown Sender"
+                val rawMessageText = bundle.get("text")?.toString() ?: ""
+                val timestamp = bundle.getLong("time", sbn.postTime)
 
-                // لقط نص الرسالة والـ Timestamp
-                val messageText = bundle.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
-                val timestamp = bundle.getLong("time")
+                if (rawMessageText.isEmpty()) continue
 
-                // إذا كانت الرسالة ميديا أو نص، ابعتها للمعالجة
-                if (messageText.isNotEmpty()) {
-                    processIncomingMessage(senderName, messageText, timestamp, packageName)
+                // 🌟 دمج إسم الشخص مع نص الرسالة فقط (ترك إسم الشات ثابت)
+                var finalMessageText = rawMessageText
+                val senderPerson = bundle.get("sender_person") as? android.app.Person
+                if (senderPerson != null && senderPerson.name != null) {
+                    val extractedName = senderPerson.name.toString()
+                    if (extractedName != chatTitle) finalMessageText = "$extractedName: $rawMessageText"
+                } else {
+                    val bundleSender = bundle.get("sender")?.toString()
+                    if (bundleSender != null && bundleSender != chatTitle) finalMessageText = "$bundleSender: $rawMessageText"
                 }
+
+                val uniqueKey = "$chatTitle-$timestamp-$finalMessageText"
+                if (processedMessages.contains(uniqueKey)) continue
+
+                processedMessages.add(uniqueKey)
+                if (processedMessages.size > 500) processedMessages.clear()
+
+                // إرسال الإسم الثابت + الرسالة المدمجة
+                processIncomingMessage(chatTitle, finalMessageText, timestamp, isViewOnce)
             }
         } else {
-            // 3️⃣ Fallback: إذا كان الإشعار فردي ومش مدمج
-            val title = extras.getString(Notification.EXTRA_TITLE) ?: "Unknown Sender"
-            val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
-            val timestamp = sbn.postTime
+            var finalMessageText = fallbackText
 
-            // فك الاسماء المركبة بقلب الجروبات (مثلاً "Nancy Hakmeh (Group Name)")
-            val cleanSenderName = if (title.contains(":")) title.substringBefore(":").trim() else title
+            // معالجة الجروبات القديمة إذا كانت بصيغة "إسم: رسالة"
+            if (finalMessageText.contains(":") && !finalMessageText.startsWith("🎙️")) {
+                val split = finalMessageText.split(":", limit = 2)
+                val possibleSender = split[0].trim()
+                if (possibleSender != chatTitle) {
+                    finalMessageText = "$possibleSender: ${split[1].trim()}"
+                }
+            }
 
-            if (text.isNotEmpty() && cleanSenderName != "WhatsApp") {
-                processIncomingMessage(cleanSenderName, text, timestamp, packageName)
+            if (finalMessageText.isNotEmpty()) {
+                val uniqueKey = "$chatTitle-${sbn.postTime}-$finalMessageText"
+                if (!processedMessages.contains(uniqueKey)) {
+                    processedMessages.add(uniqueKey)
+                    processIncomingMessage(chatTitle, finalMessageText, sbn.postTime, isViewOnce)
+                }
             }
         }
     }
 
-    private fun processIncomingMessage(senderName: String, text: String, timestamp: Long, packageName: String) {
+    private fun processIncomingMessage(senderName: String, text: String, timestamp: Long, isViewOnce: Boolean) {
         serviceScope.launch {
             val lowerText = text.lowercase()
             var localPath: String? = null
             var messageType = "text"
 
-            // 4️⃣ تحديد نوع الميديا بشكل صريح ومنع خلط الفويسات والصور
-            val isVoice = lowerText.contains("voice message") || lowerText.contains("رسالة صوتية") || lowerText.contains("🎙️")
-            val isImage = lowerText.contains("photo") || lowerText.contains("صورة") || lowerText.contains("📷")
-            val isVideo = lowerText.contains("video") || lowerText.contains("فيديو") || lowerText.contains("🎥")
+            // 🌟 فحص ذكي جداً لتمشيط الفويس نوت بكل الحالات واللغات
+            val isVoice = lowerText.contains("🎙️") || lowerText.contains("voice") ||
+                    lowerText.contains("صوت") || lowerText.contains("vocal") ||
+                    lowerText.contains("audio") || lowerText.contains("ptt")
+
+            val isImage = lowerText.contains("📷") || lowerText.contains("photo") ||
+                    lowerText.contains("صورة") || lowerText.contains("image") || isViewOnce
+
+            val isVideo = lowerText.contains("🎥") || lowerText.contains("video") ||
+                    lowerText.contains("فيديو")
 
             if (isVoice) {
                 messageType = "audioMessage"
-                // انتظر ثانية صغيرة ليتخلق ملف الـ opus على مساحة التلفون، وخده فوراً!
-                kotlinx.coroutines.delay(1200)
+                delay(3500)
                 localPath = fetchLatestMediaFile("WhatsApp Voice Notes", ".opus")
             } else if (isImage) {
                 messageType = "imageMessage"
-                kotlinx.coroutines.delay(1500)
+                delay(3500)
                 localPath = fetchLatestMediaFile("WhatsApp Images", ".jpg")
             } else if (isVideo) {
                 messageType = "videoMessage"
-                kotlinx.coroutines.delay(2000)
+                delay(4500)
                 localPath = fetchLatestMediaFile("WhatsApp Video", ".mp4")
             }
 
-            // 5️⃣ حفظ الرسالة النظيفة 100% بالـ Room Database
+            if (localPath != null) {
+                val folderName = if (isVoice) "WhatsApp Voice Notes" else if (isImage) "WhatsApp Images" else "WhatsApp Video"
+                localPath = copyFileToAppStorage(localPath, folderName)
+            }
+
             val db = AppDatabase.getDatabase(applicationContext)
+
             val deletedMessage = DeletedMessage(
+                id = 0,
                 senderName = senderName,
-                messageText = text,
+                messageText = if (isViewOnce) "📸 View Once Media" else text,
                 timestamp = if (timestamp > 0) timestamp else System.currentTimeMillis(),
                 messageType = messageType,
-                localFilePath = localPath,
-                isDeleted = 0 // بتصير 1 لما لقطة الـ Delete المعتادة تشتغل عندك
+                mediaFilePath = localPath,
+                isDeleted = false,
+                isViewOnce = isViewOnce
             )
 
             withContext(Dispatchers.IO) {
                 db.messageDao().insertMessage(deletedMessage)
-                Log.d(TAG, "Successfully saved $messageType from $senderName. Path: $localPath")
+                Log.d(TAG, "Saved to DB: [$senderName] $text")
             }
         }
     }
 
-    // دالة ذكية بتجيب آخر فايل ميديا نزل حالاً بالتلفون بدون تخمين بالـ Adapter
     private fun fetchLatestMediaFile(folderName: String, extension: String): String? {
-        // 1️⃣ محاولة القراءة من مجلد الواتساب الرسمي (بحال تم تفعيل الصلاحية)
-        val whatsappDir = File("/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/$folderName")
+        val pathsToTry = mutableListOf(
+            "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media",
+            "/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media",
+            "/storage/emulated/0/WhatsApp/Media",
+            "/storage/emulated/0/WhatsApp Business/Media",
+            "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/$folderName",
+            "/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/$folderName",
+            "/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Voice Notes",
+            "/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Images"
+        )
+
+        if (extension == ".opus") {
+            pathsToTry.add("/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes")
+        }
+
         val allFiles = mutableListOf<File>()
 
-        if (whatsappDir.exists() && whatsappDir.isDirectory) {
-            whatsappDir.walkTopDown().forEach { file ->
-                if (file.isFile && file.name.lowercase().endsWith(extension)) {
-                    allFiles.add(file)
+        for (path in pathsToTry) {
+            val dir = File(path)
+            if (dir.exists() && dir.isDirectory) {
+                try {
+                    dir.walkTopDown().forEach { file ->
+                        if (file.isFile && file.name.lowercase().endsWith(extension)) {
+                            allFiles.add(file)
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error walking path $path: ${e.message}")
                 }
             }
         }
 
-        // 2️⃣ Fallback: إذا المجلد الرسمي فاضي أو ممنوع الوصول إليه، فتش بقلب مجلد الـ RecoveredMedia تبع تطبيقك
-        if (allFiles.isEmpty()) {
-            val appMediaDir = File(applicationContext.getExternalFilesDir(null), "RecoveredMedia/$folderName")
-            if (appMediaDir.exists() && appMediaDir.isDirectory) {
-                appMediaDir.listFiles()?.let { allFiles.addAll(it) }
-            }
-        }
-
-        // تنقية أحدث ملف نزل بآخر دقيقة
-        val latestFile = allFiles.filter { it.name.lowercase().endsWith(extension) }.maxByOrNull { it.lastModified() }
-
-        if (latestFile != null && (System.currentTimeMillis() - latestFile.lastModified()) < 60000) {
+        val latestFile = allFiles.maxByOrNull { it.lastModified() }
+        if (latestFile != null && (System.currentTimeMillis() - latestFile.lastModified()) < 300000) {
             return latestFile.absolutePath
         }
         return null
+    }
+
+    private fun copyFileToAppStorage(sourcePath: String, folderName: String): String? {
+        return try {
+            val sourceFile = File(sourcePath)
+            if (!sourceFile.exists()) return null
+
+            val targetDir = File(applicationContext.getExternalFilesDir(null), "RecoveredMedia/$folderName")
+            if (!targetDir.exists()) targetDir.mkdirs()
+
+            val targetFile = File(targetDir, sourceFile.name)
+
+            if (targetFile.exists() && targetFile.length() == sourceFile.length()) {
+                return targetFile.absolutePath
+            }
+
+            FileInputStream(sourceFile).use { input ->
+                FileOutputStream(targetFile).use { output ->
+                    input.copyTo(output)
+                }
+            }
+            targetFile.absolutePath
+        } catch (e: Exception) {
+            null
+        }
     }
 }

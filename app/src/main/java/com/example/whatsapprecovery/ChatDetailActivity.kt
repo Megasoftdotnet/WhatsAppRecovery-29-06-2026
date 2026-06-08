@@ -154,12 +154,17 @@ class ChatDetailActivity : AppCompatActivity() {
     private fun saveSentVoiceToDatabase(sender: String, filePath: String) {
         lifecycleScope.launch {
             val database = AppDatabase.getDatabase(applicationContext)
+
+            // ✅ تم تمرير الـ 8 حقول بالكامل وبالأسماء الصحيحة لمنع خطأ الـ No value passed
             val sentMessage = DeletedMessage(
-                senderName = "$sender:Me", // Matches the "Group:Member" pattern for cleaning
+                id = 0, // الـ Room بتعملّه Auto-generate تلقائياً
+                senderName = "$sender:Me",
                 messageText = "🎙️ Voice message (Sent)",
                 timestamp = System.currentTimeMillis(),
-                isDeleted = 0,
-                localFilePath = filePath
+                messageType = "audioMessage", // 👈 هيدا هو السطر اللي كان ناقص وحلّ المشكلة!
+                mediaFilePath = filePath,
+                isDeleted = false, // ممرقة كـ Boolean مطابقاً للـ Entity الجديد
+                isViewOnce = false
             )
             database.messageDao().insertMessage(sentMessage)
         }

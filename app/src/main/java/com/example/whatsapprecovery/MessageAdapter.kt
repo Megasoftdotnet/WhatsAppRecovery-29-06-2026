@@ -31,12 +31,10 @@ class MessageAdapter(private var messageList: List<DeletedMessage>) :
     private var exoPlayer: ExoPlayer? = null
     private val dateFormat = SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault())
 
-    // State tracking for Play/Pause state and Speed factor
+    // تتبع حالة الفويس الحالي
     private var currentPlayingPosition: Int = -1
     private var isPaused: Boolean = false
     private var currentSpeed: Float = 1.0f
-    private var currentActiveButton: ImageButton? = null
-    private var currentActiveSpeedButton: TextView? = null
 
     class MessageViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         val tvSender: TextView = itemView.findViewById(R.id.tvSender)
@@ -58,6 +56,7 @@ class MessageAdapter(private var messageList: List<DeletedMessage>) :
         val currentItem = messageList[position]
         val context = holder.itemView.context
 
+        // تنسيق ظهور اسم المرسل
         if (position > 0 && messageList[position - 1].senderName == currentItem.senderName) {
             holder.tvSender.visibility = View.GONE
         } else {
@@ -67,12 +66,13 @@ class MessageAdapter(private var messageList: List<DeletedMessage>) :
 
         holder.tvMessageText.text = currentItem.messageText
         holder.tvTimestamp.text = dateFormat.format(Date(currentItem.timestamp))
-        holder.tvDeletedTag.visibility = if (currentItem.isDeleted == 1) View.VISIBLE else View.GONE
+        holder.tvDeletedTag.visibility = if (currentItem.isDeleted) View.VISIBLE else View.GONE
 
-        val filePath = currentItem.localFilePath
+        // 🌟 تعديل مصيري: القراءة من mediaFilePath المطابق للـ Database الجديد
+        val filePath = currentItem.mediaFilePath
         val messageText = currentItem.messageText.lowercase()
 
-        // --- 📸 Handle Images ---
+        // --- 📸 معالجة وعرض الصور ---
         val isImage = currentItem.messageType == "imageMessage" ||
                 (filePath != null && (
                         filePath.lowercase().endsWith(".jpg") ||
@@ -86,6 +86,7 @@ class MessageAdapter(private var messageList: List<DeletedMessage>) :
             if (filePath != null) {
                 val file = File(filePath)
                 if (file.exists()) {
+                    // تشغيل الـ Glide السحري لفك حماية الـ Scoped Storage
                     Glide.with(context)
                         .load(file)
                         .placeholder(android.R.drawable.ic_menu_gallery)
@@ -96,9 +97,10 @@ class MessageAdapter(private var messageList: List<DeletedMessage>) :
                         openFile(context, file, "image/*")
                     }
                 } else {
+                    // إذا ضرب المسار أو الفايل مش موجود حقيقة
                     holder.ivMessageImage.setImageResource(android.R.drawable.ic_menu_help)
                     holder.ivMessageImage.setOnClickListener {
-                        Toast.makeText(context, "Image file not found.", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Image file not found on device storage.", Toast.LENGTH_SHORT).show()
                     }
                 }
             } else {
@@ -110,7 +112,7 @@ class MessageAdapter(private var messageList: List<DeletedMessage>) :
             }
         }
 
-        // --- 🎙️ Handle Voice ---
+        // --- 🎙️ معالجة الفويس نوت (Play, Pause, Speed) ---
         val isVoiceType = currentItem.messageType == "audioMessage" ||
                 messageText.contains("voice") ||
                 messageText.contains("رسالة") ||
@@ -120,33 +122,39 @@ class MessageAdapter(private var messageList: List<DeletedMessage>) :
 
         if (isVoiceType) {
             holder.btnPlayAudio.visibility = View.VISIBLE
+            holder.tvAudioSpeed.visibility = View.VISIBLE // خليه دايماً ظاهر حد كبسة الـ Play للفويسات
 
             if (currentPlayingPosition == position) {
-                currentActiveButton = holder.btnPlayAudio
-                currentActiveSpeedButton = holder.tvAudioSpeed
+                // تحديث شكل الكبسة الحالية لايف إذا شغالة أو معمولها Pause
                 holder.btnPlayAudio.setImageResource(if (isPaused) R.drawable.ic_play else R.drawable.ic_pause)
                 holder.tvAudioSpeed.text = "${currentSpeed}x"
-                holder.tvAudioSpeed.visibility = View.VISIBLE
             } else {
+                // الكبسات الباقية بتكون كلها على وضع الـ Play الطبيعي وسرعة 1x
                 holder.btnPlayAudio.setImageResource(R.drawable.ic_play)
-                holder.tvAudioSpeed.visibility = View.GONE
+                holder.tvAudioSpeed.text = "1.0x"
             }
 
             holder.btnPlayAudio.setOnClickListener {
                 if (filePath != null) {
-                    playAudio(context, filePath, position, holder.btnPlayAudio, holder.tvAudioSpeed)
+                    playAudio(context, filePath, position)
+                } else {
+                    Toast.makeText(context, "Audio path is empty", Toast.LENGTH_SHORT).show()
                 }
             }
 
             holder.tvAudioSpeed.setOnClickListener {
-                changeSpeed()
+                if (currentPlayingPosition == position) {
+                    changeSpeed()
+                } else {
+                    Toast.makeText(context, "شغل الفويس أولاً لتعديل سرعته", Toast.LENGTH_SHORT).show()
+                }
             }
         } else {
             holder.btnPlayAudio.visibility = View.GONE
             holder.tvAudioSpeed.visibility = View.GONE
         }
 
-        // --- 📹 Handle Videos ---
+        // --- 📹 معالجة الفيديوهات ---
         val isVideo = currentItem.messageType == "videoMessage" || (filePath != null && filePath.lowercase().endsWith(".mp4"))
         if (isVideo) {
             holder.btnPlayVideo.visibility = View.VISIBLE
@@ -167,33 +175,32 @@ class MessageAdapter(private var messageList: List<DeletedMessage>) :
         notifyDataSetChanged()
     }
 
-    private fun playAudio(context: android.content.Context, filePath: String, position: Int, button: ImageButton, speedButton: TextView) {
+    private fun playAudio(context: android.content.Context, filePath: String, position: Int) {
         val file = File(filePath)
         if (!file.exists()) {
             Toast.makeText(context, "Audio file not found", Toast.LENGTH_SHORT).show()
             return
         }
 
+        // ⏸️ كبسة الـ Pause والـ Resume الذكية بداخل نفس الفويس
         if (currentPlayingPosition == position) {
             if (exoPlayer?.isPlaying == true) {
                 exoPlayer?.pause()
                 isPaused = true
-                button.setImageResource(R.drawable.ic_play)
             } else {
                 exoPlayer?.play()
                 isPaused = false
-                button.setImageResource(R.drawable.ic_pause)
             }
+            notifyDataSetChanged()
             return
         }
 
+        // 🎵 إذا نقلنا على فويس جديد، طفّي القديم ونظف الذاكرة
         exoPlayer?.stop()
         exoPlayer?.release()
 
         currentPlayingPosition = position
         isPaused = false
-        currentActiveButton = button
-        currentActiveSpeedButton = speedButton
 
         exoPlayer = ExoPlayer.Builder(context).build().apply {
             val mediaItem = MediaItem.fromUri(Uri.fromFile(file))
@@ -206,17 +213,14 @@ class MessageAdapter(private var messageList: List<DeletedMessage>) :
                 override fun onPlaybackStateChanged(state: Int) {
                     if (state == Player.STATE_ENDED) {
                         currentPlayingPosition = -1
-                        button.setImageResource(R.drawable.ic_play)
-                        speedButton.visibility = View.GONE
+                        isPaused = false
                         release()
                         exoPlayer = null
+                        notifyDataSetChanged() // تصفير كبسة الـ Play بعد ما يخلص الفويس
                     }
                 }
             })
         }
-        button.setImageResource(R.drawable.ic_pause)
-        speedButton.text = "${currentSpeed}x"
-        speedButton.visibility = View.VISIBLE
         notifyDataSetChanged()
     }
 
@@ -227,15 +231,16 @@ class MessageAdapter(private var messageList: List<DeletedMessage>) :
             else -> 1.0f
         }
         exoPlayer?.setPlaybackParameters(PlaybackParameters(currentSpeed))
-        currentActiveSpeedButton?.text = "${currentSpeed}x"
+        notifyDataSetChanged() // تحديث الـ Text View تبع السرعة فوراً على الشاشة
     }
 
     private fun openFile(context: android.content.Context, file: File, mimeType: String) {
         try {
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            val intent = Intent(Intent.ACTION_VIEW)
-            intent.setDataAndType(uri, mimeType)
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
             context.startActivity(intent)
         } catch (e: Exception) {
             Toast.makeText(context, "Cannot open file: ${e.message}", Toast.LENGTH_SHORT).show()
