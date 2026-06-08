@@ -122,32 +122,28 @@ class MessageAdapter(private var messageList: List<DeletedMessage>) :
 
         if (isVoiceType) {
             holder.btnPlayAudio.visibility = View.VISIBLE
-            holder.tvAudioSpeed.visibility = View.VISIBLE // خليه دايماً ظاهر حد كبسة الـ Play للفويسات
 
             if (currentPlayingPosition == position) {
                 // تحديث شكل الكبسة الحالية لايف إذا شغالة أو معمولها Pause
                 holder.btnPlayAudio.setImageResource(if (isPaused) R.drawable.ic_play else R.drawable.ic_pause)
                 holder.tvAudioSpeed.text = "${currentSpeed}x"
+                holder.tvAudioSpeed.visibility = View.VISIBLE
             } else {
-                // الكبسات الباقية بتكون كلها على وضع الـ Play الطبيعي وسرعة 1x
+                // الكبسات الباقية بتكون كلها على وضع الـ Play الطبيعي ومخفية السرعة
                 holder.btnPlayAudio.setImageResource(R.drawable.ic_play)
-                holder.tvAudioSpeed.text = "1.0x"
+                holder.tvAudioSpeed.visibility = View.GONE
             }
 
             holder.btnPlayAudio.setOnClickListener {
                 if (filePath != null) {
                     playAudio(context, filePath, position)
                 } else {
-                    Toast.makeText(context, "Audio path is empty", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Audio file not backed up yet.", Toast.LENGTH_SHORT).show()
                 }
             }
 
             holder.tvAudioSpeed.setOnClickListener {
-                if (currentPlayingPosition == position) {
-                    changeSpeed()
-                } else {
-                    Toast.makeText(context, "شغل الفويس أولاً لتعديل سرعته", Toast.LENGTH_SHORT).show()
-                }
+                changeSpeed()
             }
         } else {
             holder.btnPlayAudio.visibility = View.GONE

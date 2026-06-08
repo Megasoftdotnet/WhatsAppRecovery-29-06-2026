@@ -45,7 +45,11 @@ class NotificationService : NotificationListenerService() {
         val isViewOnce = extras.getBoolean("is_view_once", false)
 
         // 🌟 إسم الشات الثابت (للتجميع بالواجهة الرئيسية بشكل مثالي)
-        val chatTitle = extras.getString(Notification.EXTRA_TITLE) ?: "WhatsApp"
+        var chatTitle = extras.getString(Notification.EXTRA_TITLE) ?: "WhatsApp"
+        
+        // 🛡️ تنظيف إسم الشات من عدد الرسائل (مثل: "Group Name (8 messages)") لمنع التكرار وتشتت التجميع
+        chatTitle = chatTitle.replace(Regex("\\s\\(\\d+\\s[mM]essages?\\)"), "").trim()
+
         val fallbackText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
 
         val lowerFallback = fallbackText.lowercase()
@@ -78,11 +82,12 @@ class NotificationService : NotificationListenerService() {
                     if (bundleSender != null && bundleSender != chatTitle) finalMessageText = "$bundleSender: $rawMessageText"
                 }
 
-                val uniqueKey = "$chatTitle-$timestamp-$finalMessageText"
+                // 🛡️ المقارنة الذكية: نستخدم النص الخام والوقت والدردشة لمنع التكرار تماماً حتى لو تغير عنوان الإشعار
+                val uniqueKey = "$chatTitle-$timestamp-$rawMessageText"
                 if (processedMessages.contains(uniqueKey)) continue
 
                 processedMessages.add(uniqueKey)
-                if (processedMessages.size > 500) processedMessages.clear()
+                if (processedMessages.size > 1000) processedMessages.clear()
 
                 // إرسال الإسم الثابت + الرسالة المدمجة
                 processIncomingMessage(chatTitle, finalMessageText, timestamp, isViewOnce)
@@ -100,7 +105,7 @@ class NotificationService : NotificationListenerService() {
             }
 
             if (finalMessageText.isNotEmpty()) {
-                val uniqueKey = "$chatTitle-${sbn.postTime}-$finalMessageText"
+                val uniqueKey = "$chatTitle-${sbn.postTime}-$fallbackText"
                 if (!processedMessages.contains(uniqueKey)) {
                     processedMessages.add(uniqueKey)
                     processIncomingMessage(chatTitle, finalMessageText, sbn.postTime, isViewOnce)
@@ -115,7 +120,7 @@ class NotificationService : NotificationListenerService() {
             var localPath: String? = null
             var messageType = "text"
 
-            // 🌟 فحص ذكي جداً لتمشيط الفويس نوت بكل الحالات واللغات
+            // 🌟 فحص ذكي جداً لتمشيط الميديا بكل الحالات واللغات
             val isVoice = lowerText.contains("🎙️") || lowerText.contains("voice") ||
                     lowerText.contains("صوت") || lowerText.contains("vocal") ||
                     lowerText.contains("audio") || lowerText.contains("ptt")
@@ -128,7 +133,7 @@ class NotificationService : NotificationListenerService() {
 
             if (isVoice) {
                 messageType = "audioMessage"
-                delay(3500)
+                delay(4000) // زيادة الانتظار قليلاً لضمان تحميل الملف
                 localPath = fetchLatestMediaFile("WhatsApp Voice Notes", ".opus")
             } else if (isImage) {
                 messageType = "imageMessage"
@@ -136,7 +141,7 @@ class NotificationService : NotificationListenerService() {
                 localPath = fetchLatestMediaFile("WhatsApp Images", ".jpg")
             } else if (isVideo) {
                 messageType = "videoMessage"
-                delay(4500)
+                delay(5000)
                 localPath = fetchLatestMediaFile("WhatsApp Video", ".mp4")
             }
 
@@ -160,26 +165,20 @@ class NotificationService : NotificationListenerService() {
 
             withContext(Dispatchers.IO) {
                 db.messageDao().insertMessage(deletedMessage)
-                Log.d(TAG, "Saved to DB: [$senderName] $text")
+                Log.d(TAG, "Saved to DB: [$senderName] $text | Type: $messageType")
             }
         }
     }
 
     private fun fetchLatestMediaFile(folderName: String, extension: String): String? {
         val pathsToTry = mutableListOf(
-            "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media",
-            "/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media",
-            "/storage/emulated/0/WhatsApp/Media",
-            "/storage/emulated/0/WhatsApp Business/Media",
             "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/$folderName",
             "/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/$folderName",
-            "/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Voice Notes",
-            "/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Images"
+            "/storage/emulated/0/WhatsApp/Media/$folderName",
+            "/storage/emulated/0/WhatsApp Business/Media/$folderName",
+            "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes",
+            "/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Voice Notes"
         )
-
-        if (extension == ".opus") {
-            pathsToTry.add("/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes")
-        }
 
         val allFiles = mutableListOf<File>()
 
@@ -198,6 +197,7 @@ class NotificationService : NotificationListenerService() {
             }
         }
 
+        // نأخذ أحدث ملف تم تعديله في آخر 5 دقائق
         val latestFile = allFiles.maxByOrNull { it.lastModified() }
         if (latestFile != null && (System.currentTimeMillis() - latestFile.lastModified()) < 300000) {
             return latestFile.absolutePath
