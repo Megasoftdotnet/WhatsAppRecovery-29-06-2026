@@ -43,9 +43,16 @@ class WhatsAppMediaObserver(
                     Log.d(TAG, "📁 New weekly folder detected dynamically: $pathInside")
                     startWatchingSubDir(fullPath)
                 } else {
-                    // It's a file (.opus or temporary stream) -> send it to the backup pipeline
-                    if (file.name.endsWith(".opus") || file.name.endsWith(".m4a") || file.name.contains("ptt")) {
-                        Log.d(TAG, "🎵 Voice Note file creation event caught: ${file.name}")
+                    // تحويل الاسم لحروف صغيرة لتفادي الأخطاء (مثلاً .JPG بدلاً من .jpg)
+                    val lowerName = file.name.lowercase()
+
+                    // 🌟 التحديث الشامل: يشمل الصوتيات، الصور، والفيديو
+                    if (lowerName.endsWith(".opus") || lowerName.endsWith(".m4a") || lowerName.contains("ptt") ||
+                        lowerName.endsWith(".mp3") || lowerName.endsWith(".wav") || lowerName.endsWith(".aac") ||
+                        lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") ||
+                        lowerName.endsWith(".mp4")
+                    ) {
+                        Log.d(TAG, "🎯 Media file creation event caught: ${file.name}")
                         onFileDetected(fullPath, folderName)
                     }
                 }
@@ -62,9 +69,17 @@ class WhatsAppMediaObserver(
                         val fullPath = "$subDirPath/$pathInside"
                         val file = File(fullPath)
 
-                        // Filter for audio extensions
-                        if (file.isFile && (file.name.endsWith(".opus") || file.name.endsWith(".m4a"))) {
-                            Log.d(TAG, "🎯 Target Voice Note discovered inside subfolder: ${file.name}")
+                        // تحويل الاسم لحروف صغيرة
+                        val lowerName = file.name.lowercase()
+
+                        // 🌟 التحديث الشامل لجميع الصيغ داخل المجلدات الفرعية
+                        if (file.isFile && (
+                                    lowerName.endsWith(".opus") || lowerName.endsWith(".m4a") || lowerName.contains("ptt") ||
+                                            lowerName.endsWith(".mp3") || lowerName.endsWith(".wav") || lowerName.endsWith(".aac") ||
+                                            lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") ||
+                                            lowerName.endsWith(".mp4")
+                                    )) {
+                            Log.d(TAG, "🎯 Target Media discovered inside subfolder: ${file.name}")
                             onFileDetected(fullPath, folderName)
                         }
                     }

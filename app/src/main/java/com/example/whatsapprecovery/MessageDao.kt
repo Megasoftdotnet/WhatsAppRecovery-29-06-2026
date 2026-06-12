@@ -66,4 +66,24 @@ interface MessageDao {
         LIMIT 1
     """)
     suspend fun getLatestActiveMessageFromSender(sender: String): DeletedMessage?
+
+// --- 🌟 NEW: Staging Queries for the Engine ---
+
+    @androidx.room.Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    suspend fun insertPending(notification: PendingNotification): Long
+
+    // This searches for a notification within a 10-second window
+    @androidx.room.Query("""
+        SELECT * FROM pending_notifications 
+        WHERE timestamp >= :startTime AND timestamp <= :endTime 
+        ORDER BY timestamp DESC LIMIT 1
+    """)
+    suspend fun findMatchingNotification(startTime: Long, endTime: Long): PendingNotification?
+
+    @androidx.room.Delete
+    suspend fun deletePending(notification: PendingNotification)
+
+    // This cleans up old orphaned notifications so the database doesn't get heavy
+    @androidx.room.Query("DELETE FROM pending_notifications WHERE timestamp < :expirationTime")
+    suspend fun purgeExpiredPending(expirationTime: Long)
 }
