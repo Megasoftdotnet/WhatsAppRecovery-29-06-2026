@@ -3,10 +3,13 @@ package com.example.whatsapprecovery
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.time.delay
 import kotlinx.coroutines.withContext
+
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import kotlin.time.toDuration
 
 class CorrelationEngine(private val context: Context) {
 
@@ -14,62 +17,73 @@ class CorrelationEngine(private val context: Context) {
     private val db = AppDatabase.getDatabase(context)
     private val dao = db.messageDao() // استخدام الـ DAO الخاص بك
 
-    suspend fun onFileDropped(fileAbsolutePath: String, folderName: String) = withContext(Dispatchers.IO) {
-        val fileTime = System.currentTimeMillis()
+    suspend fun onFileDropped(fileFullPath: String, folderName: String) {
 
-        // 1️⃣ تحديد النافذة الزمنية للمطابقة (10 ثوانٍ قبل وصول الملف + ثانيتين احتياط)
-        val startTime = fileTime - 10000
-        val endTime = fileTime + 2000
+        Log.d("BugTracker", "3. Engine received file: $fileFullPath. Waiting 1.5 seconds...")
 
-        // 2️⃣ البحث في جدول الإشعارات المؤقتة عن إشعار متطابق زمنياً
-        val match = dao.findMatchingNotification(startTime, endTime)
+        kotlinx.coroutines.delay(1500.toDuration(kotlin.time.DurationUnit.MILLISECONDS))
+        val currentTime = System.currentTimeMillis()
 
-        val finalSender: String
-        val finalText: String
-        val msgType = determineMessageType(fileAbsolutePath)
-        val isViewOnce = match?.isViewOnce ?: false
+        // 1️⃣ Copy file to internal storage immediately to prevent deletion
+        val savedPath = copyFileToInternalStorage(fileFullPath, folderName) ?: fileFullPath
 
-        if (match != null) {
-            // ✅ الحالة الأولى: تم العثور على تطابق! ندمج اسم الشخص الحقيقي مع الملف
-            finalSender = match.senderName
-            finalText = match.textContent
+        // 2️⃣ Search for a matching notification within the last 15 seconds
+        val startTime = currentTime - 15000
+        val pendingNotification = dao.findMatchingNotification(startTime, currentTime + 5000)
 
-            // استهلاك الإشعار المؤقت وحذفه حتى لا يتكرر مع ملف آخر
-            dao.deletePending(match)
-            Log.d(TAG, "🎯 Reconciled successfully! Linked file to sender: $finalSender")
-        } else {
-            // ❌ الحالة الثانية: لم يتم العثور على إشعار (الشاشة كانت مفتوحة داخل واتساب)
-            finalSender = "📂 Unassigned Media"
-            finalText = when (msgType) {
-                "audioMessage" -> "🎙️ Voice Note Caught (Screen open)"
-                "imageMessage" -> "📷 Photo Caught (Screen open)"
-                "videoMessage" -> "🎥 Video Caught (Screen open)"
-                else -> "📂 Media Caught (Screen open)"
-            }
-            Log.d(TAG, "📭 No matching notification found (Screen likely open). Saving to Unassigned Media.")
-        }
+        if (pendingNotification != null) {
+            Log.d("BugTracker", "3. Engine received file: $fileFullPath. Starting investigation...")
 
-        // 3️⃣ نقل الملف وتأمينه داخل مجلد التطبيق الخاص (RecoveredMedia)
-        val securePath = copyFileToInternalStorage(fileAbsolutePath, folderName)
-
-        // 4️⃣ كتابة السطر النهائي المكتمل داخل جدول قاعدة البيانات الرئيسي (deleted_messages)
-        if (securePath != null) {
-            val finalRecord = DeletedMessage(
-                id = 0, // الـ Room سيتولى التوليد التلقائي
-                senderName = finalSender,
-                messageText = finalText,
-                timestamp = fileTime,
-                messageType = msgType,
-                mediaFilePath = securePath,
+            val newMessage = DeletedMessage(
+                id = 0,
+                senderName = pendingNotification.senderName,
+                messageText = pendingNotification.textContent,
+                timestamp = currentTime,
+                messageType = "media",
+                mediaFilePath = savedPath,
                 isDeleted = false,
-                isViewOnce = isViewOnce
+                isViewOnce = pendingNotification.isViewOnce
             )
-            dao.insertMessage(finalRecord)
-            Log.d(TAG, "💾 Final message successfully committed to Vault DB for: $finalSender")
-        }
+            dao.insertMessage(newMessage)
+            dao.deletePending(pendingNotification)
+        } else {
 
-        // 5️⃣ تنظيف تلقائي لجدول الـ Pending لحذف الإشعارات القديمة العالقة (أقدم من 45 ثانية)
-        dao.purgeExpiredPending(System.currentTimeMillis() - 45000)
+
+            val activeChat = ActiveChatTracker.currentChatName
+            Log.d("BugTracker", "3(B). No Notification found! Asking Screen Reader... Answer is: $activeChat")
+            val finalSenderName = when {
+                activeChat != null -> {
+                    Log.d(TAG, "🎯 Matched with Active Chat: $activeChat")
+                    activeChat
+                }
+                else -> {
+                    // 🚀 NEW FALLBACK: Look for any recent text message activity
+                    val recentMessage = dao.getMostRecentMessage(currentTime - 20000)
+                    if (recentMessage != null) {
+                        Log.d(TAG, "🎯 Matched with Recent Message from: ${recentMessage.senderName}")
+                        recentMessage.senderName
+                    } else {
+                        Log.d(TAG, "⚠️ No matches found, assigning to Unassigned Media")
+                        "Unassigned Media"
+                    }
+                }
+            }
+
+            val newMessage = DeletedMessage(
+                id = 0,
+                senderName = finalSenderName,
+                messageText = "Captured: $folderName",
+                timestamp = currentTime,
+                messageType = "media",
+                mediaFilePath = savedPath,
+                isDeleted = false,
+                isViewOnce = false
+            )
+            dao.insertMessage(newMessage)
+        }
+        
+        // Clean up old pending entries
+        dao.purgeExpiredPending(currentTime - 60000)
     }
 
     private fun determineMessageType(path: String): String {

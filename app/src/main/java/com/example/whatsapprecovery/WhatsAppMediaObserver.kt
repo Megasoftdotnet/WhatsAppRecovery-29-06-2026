@@ -1,8 +1,6 @@
 package com.example.whatsapprecovery
 
 import android.os.FileObserver
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import java.io.File
 
@@ -30,10 +28,11 @@ class WhatsAppMediaObserver(
     }
 
     private fun createObserver(path: String): FileObserver {
-        // Using the modern FileObserver constructor required for newer Android versions
-        return object : FileObserver(File(path), CREATE or MOVED_TO) {
+        // 🌟 التحديث 1: استبدال CREATE بـ CLOSE_WRITE و MOVED_TO لضمان اكتمال تحميل الصورة من واتساب
+        return object : FileObserver(File(path), CREATE or CLOSE_WRITE or MOVED_TO) {
+
             override fun onEvent(event: Int, pathInside: String?) {
-                if (pathInside == null) return
+                if (pathInside == null || pathInside.endsWith(".tmp")) return
 
                 val fullPath = "$path/$pathInside"
                 val file = File(fullPath)
@@ -43,14 +42,16 @@ class WhatsAppMediaObserver(
                     Log.d(TAG, "📁 New weekly folder detected dynamically: $pathInside")
                     startWatchingSubDir(fullPath)
                 } else {
-                    // تحويل الاسم لحروف صغيرة لتفادي الأخطاء (مثلاً .JPG بدلاً من .jpg)
+                    // تحويل الاسم لحروف صغيرة لتفادي الأخطاء
                     val lowerName = file.name.lowercase()
 
-                    // 🌟 التحديث الشامل: يشمل الصوتيات، الصور، والفيديو
+                    // 🌟 التحديث 2: إضافة صيغ المستندات (pdf, doc) والملصقات (webp) والـ GIF (mp4)
                     if (lowerName.endsWith(".opus") || lowerName.endsWith(".m4a") || lowerName.contains("ptt") ||
                         lowerName.endsWith(".mp3") || lowerName.endsWith(".wav") || lowerName.endsWith(".aac") ||
                         lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") ||
-                        lowerName.endsWith(".mp4")
+
+                        lowerName.endsWith(".mp4") || lowerName.endsWith(".pdf") || lowerName.endsWith(".doc") ||
+                        lowerName.endsWith(".docx") || lowerName.endsWith(".webp")
                     ) {
                         Log.d(TAG, "🎯 Media file creation event caught: ${file.name}")
                         onFileDetected(fullPath, folderName)
@@ -63,21 +64,23 @@ class WhatsAppMediaObserver(
     private fun startWatchingSubDir(subDirPath: String) {
         if (!subObservers.containsKey(subDirPath)) {
             try {
-                val subObserver = object : FileObserver(File(subDirPath), CREATE or MOVED_TO) {
+                // 🌟 التحديث 1 (يطبق أيضاً على المجلدات الفرعية)
+                val subObserver = object : FileObserver(File(subDirPath), CLOSE_WRITE or MOVED_TO) {
                     override fun onEvent(event: Int, pathInside: String?) {
-                        if (pathInside == null) return
+                        if (pathInside == null || pathInside.endsWith(".tmp")) return
                         val fullPath = "$subDirPath/$pathInside"
                         val file = File(fullPath)
 
                         // تحويل الاسم لحروف صغيرة
                         val lowerName = file.name.lowercase()
 
-                        // 🌟 التحديث الشامل لجميع الصيغ داخل المجلدات الفرعية
+                        // 🌟 التحديث 2 (يطبق أيضاً على المجلدات الفرعية)
                         if (file.isFile && (
                                     lowerName.endsWith(".opus") || lowerName.endsWith(".m4a") || lowerName.contains("ptt") ||
                                             lowerName.endsWith(".mp3") || lowerName.endsWith(".wav") || lowerName.endsWith(".aac") ||
                                             lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") ||
-                                            lowerName.endsWith(".mp4")
+                                            lowerName.endsWith(".mp4") || lowerName.endsWith(".pdf") || lowerName.endsWith(".doc") ||
+                                            lowerName.endsWith(".docx") || lowerName.endsWith(".webp")
                                     )) {
                             Log.d(TAG, "🎯 Target Media discovered inside subfolder: ${file.name}")
                             onFileDetected(fullPath, folderName)

@@ -1,8 +1,10 @@
 package com.example.whatsapprecovery
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import android.widget.AdapterView
@@ -24,10 +26,26 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
-class MainActivity : AppCompatActivity() {
 
+class MainActivity : AppCompatActivity() {
+    fun checkAndRequestStoragePermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // فحص ما إذا كان التطبيق يمتلك الصلاحية بالفعل
+            if (!Environment.isExternalStorageManager()) {
+                // إذا لم يمتلكها، نفتح شاشة الإعدادات الخاصة بـ "All files access"
+                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+                val uri = Uri.fromParts("package", packageName, null)
+                intent.data = uri
+                startActivity(intent)
+            }
+        } else {
+            // للأجهزة القديمة (أندرويد 10 وما دون)، استخدم طريقة طلب الصلاحيات العادية
+            // ActivityCompat.requestPermissions(...)
+        }
+    }
     private lateinit var senderAdapter: SenderAdapter
     private lateinit var recyclerView: RecyclerView
     private lateinit var cbShowUnDeleted: CheckBox
@@ -59,6 +77,7 @@ class MainActivity : AppCompatActivity() {
         spinnerSyncFrequency = findViewById(R.id.spinnerSyncFrequency)
         etCustomSyncInterval = findViewById(R.id.etCustomSyncInterval)
         setupSyncSpinner()
+
 
         btnSyncMedia.setOnClickListener {
             val intent = Intent(this, NotificationService::class.java)
@@ -133,6 +152,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnClearAllData.setOnClickListener {
+
             androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle("Start From Zero?")
                 .setMessage("This will delete all recovered chats and files.")
@@ -293,13 +313,22 @@ class MainActivity : AppCompatActivity() {
     private fun clearAllData() {
         lifecycleScope.launch(Dispatchers.IO) {
             val database = AppDatabase.getDatabase(applicationContext)
+
+            // 1. مسح الرسائل والصور
             database.messageDao().deleteAllMessages()
+
+            // 🌟 2. التعديل الجديد: مسح جدول الإشعارات العالقة
+            database.messageDao().clearAllPendingNotifications()
+
+            // 3. مسح الملفات من الذاكرة
             val backupDir = File(getExternalFilesDir(null), "RecoveredMedia")
             if (backupDir.exists()) {
                 backupDir.listFiles()?.forEach { it.deleteRecursively() }
             }
+
+            // 4. تحديث الشاشة
             launch(Dispatchers.Main) {
-                Toast.makeText(this@MainActivity, "Data Cleared", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "Data & Pending Notifications Cleared", Toast.LENGTH_SHORT).show()
                 updateMediaCount()
             }
         }

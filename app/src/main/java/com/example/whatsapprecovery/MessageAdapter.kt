@@ -31,7 +31,6 @@ class MessageAdapter(private var messageList: List<DeletedMessage>) :
     private var exoPlayer: ExoPlayer? = null
     private val dateFormat = SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault())
 
-    // تتبع حالة الفويس الحالي
     private var currentPlayingPosition: Int = -1
     private var isPaused: Boolean = false
     private var currentSpeed: Float = 1.0f
@@ -56,7 +55,6 @@ class MessageAdapter(private var messageList: List<DeletedMessage>) :
         val currentItem = messageList[position]
         val context = holder.itemView.context
 
-        // تنسيق ظهور اسم المرسل
         if (position > 0 && messageList[position - 1].senderName == currentItem.senderName) {
             holder.tvSender.visibility = View.GONE
         } else {
@@ -68,25 +66,25 @@ class MessageAdapter(private var messageList: List<DeletedMessage>) :
         holder.tvTimestamp.text = dateFormat.format(Date(currentItem.timestamp))
         holder.tvDeletedTag.visibility = if (currentItem.isDeleted) View.VISIBLE else View.GONE
 
-        // 🌟 تعديل مصيري: القراءة من mediaFilePath المطابق للـ Database الجديد
         val filePath = currentItem.mediaFilePath
         val messageText = currentItem.messageText.lowercase()
+        val lowerPath = filePath?.lowercase() ?: ""
 
-        // --- 📸 معالجة وعرض الصور ---
-        val isImage = currentItem.messageType == "imageMessage" ||
-                (filePath != null && (
-                        filePath.lowercase().endsWith(".jpg") ||
-                                filePath.lowercase().endsWith(".jpeg") ||
-                                filePath.lowercase().endsWith(".png") ||
-                                filePath.contains("Images", ignoreCase = true)
-                        )) || messageText.contains("photo") || messageText.contains("صورة")
+        // 🌟 التعديل السحري: دمج كل الوسائط البصرية (صور، فيديو، GIF) تحت مظلة Glide
+        val isVisualMedia = currentItem.messageType == "imageMessage" ||
+                currentItem.messageType == "videoMessage" ||
+                lowerPath.endsWith(".jpg") || lowerPath.endsWith(".jpeg") ||
+                lowerPath.endsWith(".png") || lowerPath.endsWith(".mp4") || // 👈 الـ mp4 موجود هنا الآن
+                lowerPath.contains("images") || lowerPath.contains("animated gifs") ||
+                messageText.contains("photo") || messageText.contains("صورة") ||
+                messageText.contains("gif") || messageText.contains("video") || messageText.contains("فيديو")
 
-        if (isImage) {
+        if (isVisualMedia) {
             holder.ivMessageImage.visibility = View.VISIBLE
             if (filePath != null) {
                 val file = File(filePath)
                 if (file.exists()) {
-                    // تشغيل الـ Glide السحري لفك حماية الـ Scoped Storage
+                    // Glide سيقوم باستخراج الصورة المصغرة للفيديو والـ GIF تلقائياً!
                     Glide.with(context)
                         .load(file)
                         .placeholder(android.R.drawable.ic_menu_gallery)
@@ -94,42 +92,49 @@ class MessageAdapter(private var messageList: List<DeletedMessage>) :
                         .into(holder.ivMessageImage)
 
                     holder.ivMessageImage.setOnClickListener {
-                        openFile(context, file, "image/*")
+                        val mimeType = if (lowerPath.endsWith(".mp4")) "video/*" else "image/*"
+                        openFile(context, file, mimeType)
                     }
                 } else {
-                    // إذا ضرب المسار أو الفايل مش موجود حقيقة
                     holder.ivMessageImage.setImageResource(android.R.drawable.ic_menu_help)
                     holder.ivMessageImage.setOnClickListener {
-                        Toast.makeText(context, "Image file not found on device storage.", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Media file not found on device storage.", Toast.LENGTH_SHORT).show()
                     }
                 }
             } else {
                 holder.ivMessageImage.setImageResource(android.R.drawable.ic_menu_camera)
             }
         } else {
-            if (currentItem.messageType != "videoMessage") {
-                holder.ivMessageImage.visibility = View.GONE
-            }
+            holder.ivMessageImage.visibility = View.GONE
         }
 
-        // --- 🎙️ معالجة الفويس نوت (Play, Pause, Speed) ---
+        // --- 📹 إظهار زر تشغيل الفيديو فقط إذا كان الملف mp4 ---
+        val isVideo = currentItem.messageType == "videoMessage" || lowerPath.endsWith(".mp4")
+        if (isVideo) {
+            holder.btnPlayVideo.visibility = View.VISIBLE
+            holder.btnPlayVideo.setOnClickListener {
+                if (filePath != null) {
+                    openFile(context, File(filePath), "video/*")
+                }
+            }
+        } else {
+            holder.btnPlayVideo.visibility = View.GONE
+        }
+
+        // --- 🎙️ معالجة الفويس نوت ---
         val isVoiceType = currentItem.messageType == "audioMessage" ||
-                messageText.contains("voice") ||
-                messageText.contains("رسالة") ||
-                messageText.contains("🎙️") ||
-                messageText.contains("ptt") ||
-                (filePath != null && (filePath.contains("Voice", ignoreCase = true) || filePath.lowercase().endsWith(".opus")))
+                messageText.contains("voice") || messageText.contains("رسالة") ||
+                messageText.contains("🎙️") || messageText.contains("ptt") ||
+                lowerPath.contains("voice") || lowerPath.endsWith(".opus")
 
         if (isVoiceType) {
             holder.btnPlayAudio.visibility = View.VISIBLE
 
             if (currentPlayingPosition == position) {
-                // تحديث شكل الكبسة الحالية لايف إذا شغالة أو معمولها Pause
                 holder.btnPlayAudio.setImageResource(if (isPaused) R.drawable.ic_play else R.drawable.ic_pause)
                 holder.tvAudioSpeed.text = "${currentSpeed}x"
                 holder.tvAudioSpeed.visibility = View.VISIBLE
             } else {
-                // الكبسات الباقية بتكون كلها على وضع الـ Play الطبيعي ومخفية السرعة
                 holder.btnPlayAudio.setImageResource(R.drawable.ic_play)
                 holder.tvAudioSpeed.visibility = View.GONE
             }
@@ -149,19 +154,6 @@ class MessageAdapter(private var messageList: List<DeletedMessage>) :
             holder.btnPlayAudio.visibility = View.GONE
             holder.tvAudioSpeed.visibility = View.GONE
         }
-
-        // --- 📹 معالجة الفيديوهات ---
-        val isVideo = currentItem.messageType == "videoMessage" || (filePath != null && filePath.lowercase().endsWith(".mp4"))
-        if (isVideo) {
-            holder.btnPlayVideo.visibility = View.VISIBLE
-            holder.btnPlayVideo.setOnClickListener {
-                if (filePath != null) {
-                    openFile(context, File(filePath), "video/*")
-                }
-            }
-        } else {
-            holder.btnPlayVideo.visibility = View.GONE
-        }
     }
 
     override fun getItemCount(): Int = messageList.size
@@ -178,7 +170,6 @@ class MessageAdapter(private var messageList: List<DeletedMessage>) :
             return
         }
 
-        // ⏸️ كبسة الـ Pause والـ Resume الذكية بداخل نفس الفويس
         if (currentPlayingPosition == position) {
             if (exoPlayer?.isPlaying == true) {
                 exoPlayer?.pause()
@@ -191,7 +182,6 @@ class MessageAdapter(private var messageList: List<DeletedMessage>) :
             return
         }
 
-        // 🎵 إذا نقلنا على فويس جديد، طفّي القديم ونظف الذاكرة
         exoPlayer?.stop()
         exoPlayer?.release()
 
@@ -212,7 +202,7 @@ class MessageAdapter(private var messageList: List<DeletedMessage>) :
                         isPaused = false
                         release()
                         exoPlayer = null
-                        notifyDataSetChanged() // تصفير كبسة الـ Play بعد ما يخلص الفويس
+                        notifyDataSetChanged()
                     }
                 }
             })
@@ -227,7 +217,7 @@ class MessageAdapter(private var messageList: List<DeletedMessage>) :
             else -> 1.0f
         }
         exoPlayer?.setPlaybackParameters(PlaybackParameters(currentSpeed))
-        notifyDataSetChanged() // تحديث الـ Text View تبع السرعة فوراً على الشاشة
+        notifyDataSetChanged()
     }
 
     private fun openFile(context: android.content.Context, file: File, mimeType: String) {

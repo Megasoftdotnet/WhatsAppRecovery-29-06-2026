@@ -69,6 +69,7 @@ dependencies {
     val roomVersion = "2.8.4"
     implementation("androidx.room:room-runtime:$roomVersion")
     implementation("androidx.room:room-ktx:$roomVersion")
+    implementation("com.github.bumptech.glide:glide:4.16.0")
     ksp("androidx.room:room-compiler:$roomVersion")
 
     // Coroutines

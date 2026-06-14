@@ -1,6 +1,7 @@
 package com.example.whatsapprecovery
 
 import androidx.room.Dao
+import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -33,6 +34,18 @@ interface MessageDao {
     ORDER BY timestamp DESC
     """)
     fun getFilteredSendersFlow(includeAll: Int): Flow<List<DeletedMessage>>
+
+    // 🌟 أمر مسح جميع الإشعارات العالقة من الجدول
+    @Query("DELETE FROM pending_notifications")
+    suspend fun clearAllPendingNotifications()
+
+    // 🌟 دالة جلب أحدث إشعار ميديا معلق
+    @Query("SELECT * FROM pending_notifications WHERE timestamp <= :currentTime ORDER BY timestamp DESC LIMIT 1")
+    suspend fun getLatestPendingNotification(currentTime: Long): PendingNotification?
+
+    // 🌟 دالة حذف الإشعار بعد أن يتم ربطه بالملف بنجاح
+    @Delete
+    suspend fun deletePending(pendingNotification: PendingNotification)
 
     // 🌟 رجعت يستقبل Int لمنع أي Argument type mismatch
     @Query("""
@@ -69,6 +82,15 @@ interface MessageDao {
 
 // --- 🌟 NEW: Staging Queries for the Engine ---
 
+    @Query("""
+        SELECT * FROM deleted_messages 
+        WHERE isDeleted = 0 
+        AND timestamp >= :startTime 
+        ORDER BY timestamp DESC 
+        LIMIT 1
+    """)
+    suspend fun getMostRecentMessage(startTime: Long): DeletedMessage?
+
     @androidx.room.Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
     suspend fun insertPending(notification: PendingNotification): Long
 
@@ -80,10 +102,9 @@ interface MessageDao {
     """)
     suspend fun findMatchingNotification(startTime: Long, endTime: Long): PendingNotification?
 
-    @androidx.room.Delete
-    suspend fun deletePending(notification: PendingNotification)
-
     // This cleans up old orphaned notifications so the database doesn't get heavy
     @androidx.room.Query("DELETE FROM pending_notifications WHERE timestamp < :expirationTime")
     suspend fun purgeExpiredPending(expirationTime: Long)
+
+
 }
