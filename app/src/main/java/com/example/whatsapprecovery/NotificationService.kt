@@ -43,8 +43,17 @@ class NotificationService : NotificationListenerService() {
         // تجاهل إشعارات النظام
         if (title == "WhatsApp" || title.contains("messages") || title.contains("calling")) return
 
+// 🌟 الميزة المخفية لاصطياد اسم الجروب الحقيقي
+        val groupName = extras.getString(Notification.EXTRA_CONVERSATION_TITLE)
+
+        // 1️⃣ تعريف rawTitle (السطر الذي كان مفقوداً وسبب الخطأ الأحمر)
+        val rawTitle = groupName ?: title
         // استخراج اسم المرسل أو اسم المجموعة
-        val cleanTitle = title.substringBefore(" (").substringBefore(":")
+        // استخراج اسم المرسل الصافي
+        val rawCleanTitle = rawTitle.substringBefore(" (").substringBefore(":")
+
+        // 🧹 سحر التنظيف: إزالة رموز الواتساب المخفية (Unicode) التي يضعها للأرقام غير المسجلة
+        val cleanTitle = rawCleanTitle.replace(Regex("[\\u200E\\u200F\\u202A\\u202B\\u202C\\u202D\\u202E]"), "").trim()
         val isViewOnce = text.contains("view once", ignoreCase = true) || text.contains("photo", ignoreCase = true)
 
         // الفحص الذكي لمعرفة ما إذا كانت الرسالة تحتوي على ميديا أم نص فقط
@@ -79,23 +88,31 @@ class NotificationService : NotificationListenerService() {
                     Log.d("BugTracker", "1. Notification Caught! Staged media for: $cleanTitle")
 
                     // 👇 🌟 إطلاق الصياد النشط للميديا فقط (في المكان الصحيح) 🌟 👇
-                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                        // 1. ننتظر 2.5 ثانية لإعطاء الواتساب وقتاً
-                        kotlinx.coroutines.delay(2500L)
 
+                    // 👇 🌟 انطلاق الصياد الشامل (لكل الميديا) 🌟 👇
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                        // 1. زيادة وقت الانتظار إلى 4 ثوانٍ لضمان اكتمال تحميل الـ GIF والفويس
+                        kotlinx.coroutines.delay(4000L)
+
+                        // 2. دمج جميع مسارات واتساب (العادي والبزنس)
                         val dirsToHunt = listOf(
                             File("/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Images"),
                             File("/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images"),
                             File("/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Animated Gifs"),
-                            File("/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Animated Gifs")
+                            File("/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Animated Gifs"),
+                            File("/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Voice Notes"),
+                            File("/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes")
                         )
 
                         val allRecentFiles = mutableListOf<File>()
 
                         for (dir in dirsToHunt) {
-                            if (dir.exists() && dir.isDirectory) {
-                                dir.listFiles { f -> f.isFile && !f.name.endsWith(".tmp") }?.let { files ->
-                                    allRecentFiles.addAll(files)
+                            if (dir.exists()) {
+                                // 🌟 سحر الـ walkTopDown: يبحث في المجلد الرئيسي وكل المجلدات الفرعية (مهم جداً للفويس نوت)
+                                dir.walkTopDown().maxDepth(3).forEach { f ->
+                                    if (f.isFile && !f.name.endsWith(".tmp")) {
+                                        allRecentFiles.add(f)
+                                    }
                                 }
                             }
                         }
@@ -105,11 +122,10 @@ class NotificationService : NotificationListenerService() {
                         if (newestFile != null) {
                             val timeDiff = System.currentTimeMillis() - newestFile.lastModified()
 
-                            // إذا كان الملف حديثاً (آخر 15 ثانية)
-                            if (timeDiff < 15000) {
+                            // إذا كان الملف حديثاً (آخر 20 ثانية)
+                            if (timeDiff < 20000) {
                                 val currentFilePath = newestFile.absolutePath
 
-                                // 🌟 ذاكرة منع التكرار 🌟
                                 val lastSaved = recentNotifications["LAST_SAVED_FILE"] as? String ?: ""
                                 val lastSavedTime = recentNotifications["LAST_SAVED_TIME"] as? Long ?: 0L
                                 val currentTime = System.currentTimeMillis()
@@ -119,18 +135,17 @@ class NotificationService : NotificationListenerService() {
                                 } else {
                                     recentNotifications["LAST_SAVED_FILE"] = currentFilePath
                                     recentNotifications["LAST_SAVED_TIME"] = currentTime
-                                    Log.d("BugTracker", "🎯 ACTIVE HUNTER CAUGHT FILE: ${newestFile.name}")
-                                    CorrelationEngine(applicationContext).onFileDropped(currentFilePath, "WhatsApp Images")
+                                    Log.d("BugTracker", "🎯 ULTIMATE HUNTER CAUGHT: ${newestFile.name}")
+                                    CorrelationEngine(applicationContext).onFileDropped(currentFilePath, "WhatsApp Media")
                                 }
                             } else {
-                                Log.d("BugTracker", "⚠️ Active Hunter found a file, but it's too old: ${newestFile.name}")
+                                Log.d("BugTracker", "⚠️ Hunter found a file, but it's too old: ${newestFile.name}")
                             }
                         } else {
-                            Log.d("BugTracker", "❌ Active Hunter found no files at all!")
+                            Log.d("BugTracker", "❌ Hunter found no files at all!")
                         }
                     }
-                    // 👆 🌟 نهاية كود الصياد النشط 🌟 👆
-
+                    // 👆 🌟 نهاية كود الصياد الشامل 🌟 👆
                 } else {
                     // 2️⃣ المسار السريع (للنصوص والجروبات)
                     val textMessage = DeletedMessage(

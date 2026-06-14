@@ -78,6 +78,38 @@ class MainActivity : AppCompatActivity() {
         etCustomSyncInterval = findViewById(R.id.etCustomSyncInterval)
         setupSyncSpinner()
 
+// 1. ربط الأزرار من الـ XML
+        val btnOpenAppNotifications = findViewById<Button>(R.id.btnOpenAppNotifications)
+        val btnOpenAccessibility = findViewById<Button>(R.id.btnOpenAccessibility)
+
+        // 2. أمر فتح إعدادات إشعارات التطبيق
+        btnOpenAppNotifications.setOnClickListener {
+            try {
+                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK // 🌟 تأكيد فتح نافذة جديدة
+                }
+                startActivity(intent)
+                drawerLayout.closeDrawer(GravityCompat.START) // 🌟 إغلاق القائمة الجانبية
+            } catch (e: Exception) {
+                Toast.makeText(this, "Failed to open settings", Toast.LENGTH_SHORT).show()
+
+            }
+        }
+
+        // 3. أمر فتح إعدادات إمكانية الوصول (Accessibility)
+        btnOpenAccessibility.setOnClickListener {
+            try {
+                val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                startActivity(intent)
+                drawerLayout.closeDrawer(GravityCompat.START)
+            } catch (e: Exception) {
+                Toast.makeText(this, "Failed to open accessibility", Toast.LENGTH_SHORT).show()
+
+            }
+        }
 
         btnSyncMedia.setOnClickListener {
             val intent = Intent(this, NotificationService::class.java)
@@ -188,6 +220,8 @@ class MainActivity : AppCompatActivity() {
                 return true
             }
         })
+// 🌟 السطر الأهم: إزالة التركيز التلقائي لمنع الكيبورد من الظهور عند فتح التطبيق
+        searchView.clearFocus()
     }
 
     // 🌟 FEATURE 5: Authentic confirmation dialog box before removing active items from SQLite
@@ -345,6 +379,21 @@ class MainActivity : AppCompatActivity() {
             return true
         }
         return super.onOptionsItemSelected(item)
+    }
+
+    // دالة لفتح صفحة إشعارات التطبيق
+    private fun openAppNotificationSettings() {
+        val intent = android.content.Intent().apply {
+            action = android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS
+            putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+        }
+        startActivity(intent)
+    }
+
+    // دالة لفتح صفحة إمكانية الوصول
+    private fun openAccessibilitySettings() {
+        val intent = android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        startActivity(intent)
     }
 
     private fun showSyncDialog() {

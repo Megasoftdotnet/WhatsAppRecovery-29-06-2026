@@ -42,12 +42,19 @@
                 android:textStyle="bold"/>
         </LinearLayout>
 
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Recovered Message Logs"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:layout_marginBottom="8dp"/>
+
         <androidx.appcompat.widget.SearchView
             android:id="@+id/searchView"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:iconifiedByDefault="false"
-            android:queryHint="Search chats or messages..." />
+            app:iconifiedByDefault="false"  app:queryHint="Search chats..." android:background="@android:color/transparent" />
 
         <CheckBox
             android:id="@+id/cbShowUnDeleted"
@@ -57,13 +64,6 @@
             android:checked="true"
             android:text="Show UnDeleted Message" />
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Recovered Message Logs"
-            android:textSize="18sp"
-            android:textStyle="bold"
-            android:layout_marginBottom="8dp"/>
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/rvDeletedMessages"
@@ -116,6 +116,20 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="All Files Access"
+                android:layout_marginBottom="24dp"/>
+
+            <Button
+                android:id="@+id/btnOpenAppNotifications"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="App Notifications"
+                android:layout_marginBottom="8dp"/>
+
+            <Button
+                android:id="@+id/btnOpenAccessibility"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Accessibility Settings"
                 android:layout_marginBottom="24dp"/>
 
             <View
