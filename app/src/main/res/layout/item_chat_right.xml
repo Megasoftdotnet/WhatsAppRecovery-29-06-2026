@@ -16,6 +16,15 @@
         android:layout_marginStart="50dp"
         android:elevation="4dp">
 
+        <ImageView
+            android:id="@+id/ivMedia"
+            android:layout_width="220dp"
+            android:layout_height="wrap_content"
+            android:adjustViewBounds="true"
+            android:maxHeight="300dp"
+            android:layout_marginBottom="8dp"
+            android:visibility="gone" />
+
         <TextView
             android:id="@+id/tvMessageContent"
             android:layout_width="wrap_content"

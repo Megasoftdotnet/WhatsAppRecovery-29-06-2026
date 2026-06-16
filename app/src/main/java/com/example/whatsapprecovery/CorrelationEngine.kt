@@ -89,9 +89,13 @@ class CorrelationEngine(private val context: Context) {
     private fun determineMessageType(path: String): String {
         val lower = path.lowercase()
         return when {
-            lower.endsWith(".opus") || lower.endsWith(".m4a") -> "audioMessage"
-            lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") -> "imageMessage"
-            lower.endsWith(".mp4") -> "videoMessage"
+            // 🌟 التعديل هنا: غيرنا الاسم لكي تلقطه الواجهة وتظهر زر الـ Play
+            lower.endsWith(".opus") || lower.endsWith(".m4a") -> "Voice message"
+
+            // يفضل تغيير هذه أيضاً لترتيب الواجهة لاحقاً
+            lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") -> "Photo"
+            lower.endsWith(".mp4") -> "Video"
+
             else -> "text"
         }
     }
