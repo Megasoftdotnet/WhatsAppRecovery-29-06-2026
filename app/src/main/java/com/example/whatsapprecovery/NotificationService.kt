@@ -44,18 +44,18 @@ class NotificationService : NotificationListenerService() {
             }
 
             // 👇 🌟 الصق جدار منع التكرار هنا 🌟 👇
+            val cleanText = text.trim() // حذف المسافات الوهمية من الواتساب
             val currentTime = System.currentTimeMillis()
             val timeDifference = currentTime - lastProcessedTime
 
-            // إذا كان نفس المرسل، ونفس النص، ووصلوا خلال أقل من ثانيتين (2000 ملي ثانية) -> هذا تكرار!
-            if (senderName == lastSender && text == lastMessage && timeDifference < 2000) {
+            // رفعنا الفلتر لـ 4 ثواني (4000) لمنع تحديثات الواتساب المتأخرة
+            if (senderName == lastSender && cleanText == lastMessage && timeDifference < 4000) {
                 Log.d("BugTracker", "♻️ تم حجب إشعار مكرر (WhatsApp Update) من: $senderName")
-                return // ⛔ إيقاف التنفيذ فوراً ومنع الدبلة في الداتابيز
+                return // ⛔ إيقاف التنفيذ فوراً
             }
 
-            // تحديث الذاكرة بالرسالة الجديدة لكي نقارن بها في المرة القادمة
             lastSender = senderName
-            lastMessage = text
+            lastMessage = cleanText
             lastProcessedTime = currentTime
 
             // 2. فحص ذكي: هل الإشعار يحتوي على ملف ميديا؟
