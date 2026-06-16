@@ -9,8 +9,6 @@ import java.io.File
 
 class NotificationService : NotificationListenerService() {
 
-    class NotificationService : NotificationListenerService() {
-
         private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
         // 🛡️ ذاكرة التخزين المؤقت لمنع التكرار (Deduplication Cache)
@@ -359,7 +357,7 @@ class NotificationService : NotificationListenerService() {
             serviceScope.cancel()
         }
     }
-}
+
 
 /*
 package com.example.whatsapprecovery
