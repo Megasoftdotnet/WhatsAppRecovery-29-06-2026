@@ -1,5 +1,6 @@
 package com.example.whatsapprecovery
 
+import android.annotation.SuppressLint
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -10,74 +11,234 @@ import java.util.Date
 import java.util.Locale
 
 class SenderAdapter(
-    private var allChats: List<DeletedMessage>, // Holds the master list
+    private var allChats: List<DeletedMessage>,
     private val onItemClick: (DeletedMessage) -> Unit,
-    private val onItemLongClick: (DeletedMessage) -> Unit // 🌟 Added for Long-Press Delete
+    private val onItemLongClick: (DeletedMessage) -> Unit
 ) : RecyclerView.Adapter<SenderAdapter.SenderViewHolder>() {
 
-    // This list will change dynamically as the user types in the Search Bar
-    private var filteredChats: List<DeletedMessage> = allChats
+    /*
+     * This is the list currently displayed.
+     * It may contain all chats or filtered search results.
+     */
+    private var filteredChats: List<DeletedMessage> = emptyList()
 
-    class SenderViewHolder(view: View) : RecyclerView.ViewHolder(view) {
-        val tvSenderName: TextView = view.findViewById(R.id.tvSenderName)
-        val tvLastMessage: TextView = view.findViewById(R.id.tvLastMessage)
-        val tvTime: TextView = view.findViewById(R.id.tvLastMessageTime)
+    init {
+        val groupedChats = collapseChatsBySender(allChats)
+
+        allChats = groupedChats
+        filteredChats = groupedChats
     }
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): SenderViewHolder {
-        val view = LayoutInflater.from(parent.context).inflate(R.layout.item_sender, parent, false)
+    class SenderViewHolder(view: View) :
+        RecyclerView.ViewHolder(view) {
+
+        val tvSenderName: TextView =
+            view.findViewById(R.id.tvSenderName)
+
+        val tvLastMessage: TextView =
+            view.findViewById(R.id.tvLastMessage)
+
+        val tvTime: TextView =
+            view.findViewById(R.id.tvLastMessageTime)
+    }
+
+    override fun onCreateViewHolder(
+        parent: ViewGroup,
+        viewType: Int
+    ): SenderViewHolder {
+
+        val view = LayoutInflater
+            .from(parent.context)
+            .inflate(
+                R.layout.item_sender,
+                parent,
+                false
+            )
+
         return SenderViewHolder(view)
     }
 
-    override fun onBindViewHolder(holder: SenderViewHolder, position: Int) {
+    override fun onBindViewHolder(
+        holder: SenderViewHolder,
+        position: Int
+    ) {
         val chat = filteredChats[position]
-        holder.tvSenderName.text = chat.senderName
 
-        val previewText = when (chat.messageType?.uppercase(Locale.ROOT)) {
-            "VOICE", "AUDIO" -> "🎙️ Voice message"
-            "IMAGE" -> "🖼️ Photo"
-            "VIDEO" -> "📹 Video"
-            else -> chat.messageText
+        holder.tvSenderName.text =
+            chat.senderName
+
+        val previewText =
+            when (
+                chat.messageType
+                    ?.uppercase(Locale.ROOT)
+            ) {
+                "VOICE", "AUDIO" -> {
+                    "🎙️ Voice message"
+                }
+
+                "IMAGE" -> {
+                    "🖼️ Photo"
+                }
+
+                "VIDEO" -> {
+                    "📹 Video"
+                }
+
+                "GIF" -> {
+                    "🎞️ GIF"
+                }
+
+                else -> {
+                    chat.messageText
+                }
+            }
+
+        holder.tvLastMessage.text =
+            previewText
+
+        holder.tvTime.text =
+            formatTime(chat.timestamp)
+
+        holder.itemView.setOnClickListener {
+            onItemClick(chat)
         }
-        holder.tvLastMessage.text = previewText
-        holder.tvTime.text = formatTime(chat.timestamp)
 
-        // Standard tap opens conversation
-        holder.itemView.setOnClickListener { onItemClick(chat) }
-
-        // 🌟 Long tap triggers the delete confirmation
         holder.itemView.setOnLongClickListener {
             onItemLongClick(chat)
-            true // Tells Android we handled the long-press event
+            true
         }
     }
 
-    override fun getItemCount(): Int = filteredChats.size
+    override fun getItemCount(): Int {
+        return filteredChats.size
+    }
 
-    // Updates the master dataset when database emissions occur
+    /**
+     * Use this whenever MainActivity receives a new list
+     * from the database.
+     */
+    @SuppressLint("NotifyDataSetChanged")
+    fun setChats(chats: List<DeletedMessage>) {
+        val groupedChats =
+            collapseChatsBySender(chats)
+
+        allChats = groupedChats
+        filteredChats = groupedChats
+
+        notifyDataSetChanged()
+    }
+
+    /**
+     * Kept for compatibility if MainActivity currently calls updateData().
+     */
     fun updateData(newChats: List<DeletedMessage>) {
-        this.allChats = newChats
-        this.filteredChats = newChats
-        notifyDataSetChanged()
+        setChats(newChats)
     }
 
-    // 🔍 FEATURE 1 ENGINE: Filters the rows in real-time based on search input
+    /**
+     * Filters the already-grouped chat list.
+     */
+    @SuppressLint("NotifyDataSetChanged")
     fun filter(query: String) {
-        filteredChats = if (query.isEmpty()) {
-            allChats
-        } else {
-            allChats.filter {
-                it.senderName.contains(query, ignoreCase = true) ||
-                        it.messageText.contains(query, ignoreCase = true)
+        val searchText =
+            query.trim()
+
+        filteredChats =
+            if (searchText.isBlank()) {
+                allChats
+            } else {
+                allChats.filter { chat ->
+                    chat.senderName.contains(
+                        searchText,
+                        ignoreCase = true
+                    ) ||
+                            chat.messageText.contains(
+                                searchText,
+                                ignoreCase = true
+                            )
+                }
             }
-        }
+
         notifyDataSetChanged()
     }
 
-    private fun formatTime(timestamp: Long): String {
+    /**
+     * Combines entries such as:
+     *
+     * Group name (2 messages)
+     * Group name (3 messages)
+     * Group name (4 messages)
+     *
+     * into one row:
+     *
+     * Group name
+     *
+     * The most recent message becomes the preview.
+     */
+    private fun collapseChatsBySender(
+        chats: List<DeletedMessage>
+    ): List<DeletedMessage> {
+
+        return chats
+            .groupBy { chat ->
+                normalizeSenderName(chat.senderName)
+                    .lowercase(Locale.ROOT)
+            }
+            .mapNotNull { (_, senderMessages) ->
+
+                val latestMessage =
+                    senderMessages.maxByOrNull {
+                        it.timestamp
+                    } ?: return@mapNotNull null
+
+                latestMessage.copy(
+                    senderName = normalizeSenderName(
+                        latestMessage.senderName
+                    )
+                )
+            }
+            .sortedByDescending {
+                it.timestamp
+            }
+    }
+
+    /**
+     * Removes WhatsApp's changing message-count suffix.
+     *
+     * Examples:
+     * Group (2 messages)
+     * Group (15 messages)
+     * Group (٣ رسائل)
+     */
+    private fun normalizeSenderName(
+        rawSenderName: String
+    ): String {
+
+        val messageCountPattern = Regex(
+            pattern =
+                """\s*\(\s*\p{Nd}+\s+(?:messages?|رسائل|رسالة)\s*\)\s*$""",
+            option = RegexOption.IGNORE_CASE
+        )
+
+        return rawSenderName
+            .replace(messageCountPattern, "")
+            .trim()
+    }
+
+    private fun formatTime(
+        timestamp: Long
+    ): String {
         return try {
-            val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
-            sdf.format(Date(timestamp))
-        } catch (e: Exception) { "" }
+            val formatter = SimpleDateFormat(
+                "HH:mm",
+                Locale.getDefault()
+            )
+
+            formatter.format(
+                Date(timestamp)
+            )
+        } catch (_: Exception) {
+            ""
+        }
     }
 }

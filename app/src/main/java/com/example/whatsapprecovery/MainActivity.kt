@@ -1,11 +1,16 @@
 package com.example.whatsapprecovery
 
-import android.content.Intent
-import android.net.Uri
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
+import android.util.Log
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import android.content.Intent
 import android.provider.Settings
+import android.net.Uri
+import android.os.Environment
 import androidx.core.content.FileProvider
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
@@ -16,7 +21,6 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 import androidx.core.view.GravityCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.lifecycle.lifecycleScope
@@ -60,9 +64,25 @@ class MainActivity : AppCompatActivity() {
 
     private var observationJob: Job? = null
 
+    private val mediaPermissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.RequestMultiplePermissions()
+        ) { results ->
+
+            results.forEach { (permission, granted) ->
+                Log.d(
+                    "PermissionCheck",
+                    "$permission granted=$granted"
+                )
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         setContentView(R.layout.activity_main)
+
+        requestMediaPermissionsIfNeeded()
 
         drawerLayout = findViewById(R.id.drawerLayout)
         val btnOpenDrawer = findViewById<ImageButton>(R.id.btnOpenDrawer)
@@ -201,6 +221,153 @@ class MainActivity : AppCompatActivity() {
         updateMediaCount()
     }
 
+
+    private val audioPermissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+
+            Log.d(
+                "PermissionCheck",
+                "READ_MEDIA_AUDIO granted=$granted"
+            )
+
+            // After the audio decision, check photos and videos.
+            requestVisualMediaPermissionIfNeeded()
+        }
+
+    private val visualPermissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.RequestMultiplePermissions()
+        ) { results ->
+
+            results.forEach { (permission, granted) ->
+                Log.d(
+                    "PermissionCheck",
+                    "$permission granted=$granted"
+                )
+            }
+        }
+
+    private val legacyStoragePermissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+
+            Log.d(
+                "PermissionCheck",
+                "READ_EXTERNAL_STORAGE granted=$granted"
+            )
+        }
+
+    private fun openNotificationAccessSettings() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+            )
+        } catch (exception: Exception) {
+            Log.e(
+                "NotificationAccess",
+                "Could not open notification settings",
+                exception
+            )
+        }
+    }
+
+    private fun requestMediaPermissionsIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+
+            val audioGranted =
+                ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.READ_MEDIA_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+
+            if (!audioGranted) {
+                audioPermissionLauncher.launch(
+                    Manifest.permission.READ_MEDIA_AUDIO
+                )
+            } else {
+                requestVisualMediaPermissionIfNeeded()
+            }
+
+        } else {
+            val storageGranted =
+                ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.READ_EXTERNAL_STORAGE
+                ) == PackageManager.PERMISSION_GRANTED
+
+            if (!storageGranted) {
+                legacyStoragePermissionLauncher.launch(
+                    Manifest.permission.READ_EXTERNAL_STORAGE
+                )
+            }
+        }
+    }
+
+    private fun requestVisualMediaPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return
+        }
+
+        val imagesGranted =
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.READ_MEDIA_IMAGES
+            ) == PackageManager.PERMISSION_GRANTED
+
+        val videosGranted =
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.READ_MEDIA_VIDEO
+            ) == PackageManager.PERMISSION_GRANTED
+
+        val limitedAccessGranted =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                ) == PackageManager.PERMISSION_GRANTED
+            } else {
+                false
+            }
+
+        /*
+         * Do not show the dialog again when the user already chose:
+         * - Allow all, or
+         * - Allow limited access
+         */
+        if (
+            (imagesGranted && videosGranted) ||
+            limitedAccessGranted
+        ) {
+            Log.d(
+                "PermissionCheck",
+                "Visual permission already available. " +
+                        "full=${imagesGranted && videosGranted}, " +
+                        "limited=$limitedAccessGranted"
+            )
+            return
+        }
+
+        val permissions =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                arrayOf(
+                    Manifest.permission.READ_MEDIA_IMAGES,
+                    Manifest.permission.READ_MEDIA_VIDEO,
+                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                )
+            } else {
+                arrayOf(
+                    Manifest.permission.READ_MEDIA_IMAGES,
+                    Manifest.permission.READ_MEDIA_VIDEO
+                )
+            }
+
+        visualPermissionLauncher.launch(permissions)
+    }
+
     override fun onResume() {
         super.onResume()
         updateStatusIndicator()
@@ -245,6 +412,36 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Cancel", null)
             .show()
     }
+
+    private fun requestMediaPermissions() {
+        val permissions = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
+                arrayOf(
+                    Manifest.permission.READ_MEDIA_IMAGES,
+                    Manifest.permission.READ_MEDIA_VIDEO,
+                    Manifest.permission.READ_MEDIA_AUDIO,
+                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                )
+            }
+
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                arrayOf(
+                    Manifest.permission.READ_MEDIA_IMAGES,
+                    Manifest.permission.READ_MEDIA_VIDEO,
+                    Manifest.permission.READ_MEDIA_AUDIO
+                )
+            }
+
+            else -> {
+                arrayOf(
+                    Manifest.permission.READ_EXTERNAL_STORAGE
+                )
+            }
+        }
+
+        mediaPermissionLauncher.launch(permissions)
+    }
+
     private fun setupSyncSpinner() {
         val options = listOf("Fast (30s)", "Balanced (15m)", "Slow (1h)", "Custom (sec)", "Manual Only")
         val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, options)
