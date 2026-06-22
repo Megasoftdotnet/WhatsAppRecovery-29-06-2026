@@ -30,7 +30,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 
 
@@ -688,7 +687,13 @@ class MainActivity : AppCompatActivity() {
                     }
                     .values
                     .filterNotNull()
-                    .sortedByDescending { it.timestamp }
+                    .sortedWith(
+                        compareByDescending<DeletedMessage> {
+                            it.timestamp
+                        }.thenByDescending {
+                            it.id
+                        }
+                    )
 
                 senderAdapter.updateData(processedSenders)
             }

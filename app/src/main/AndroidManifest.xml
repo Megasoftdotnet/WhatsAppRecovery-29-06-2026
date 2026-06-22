@@ -55,7 +55,7 @@
             android:parentActivityName=".MainActivity" />
 
         <service
-            android:name=".NotificationService"
+            android:name="NotificationService"
             android:label="WhatsApp Recovery Service"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
             android:foregroundServiceType="specialUse"
