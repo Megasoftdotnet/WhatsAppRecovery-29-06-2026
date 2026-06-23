@@ -77,7 +77,12 @@ class SenderAdapter(
                 }
 
                 "IMAGE" -> {
-                    "🖼️ Photo"
+                    if (chat.messageText.contains("Sticker", ignoreCase = true) ||
+                        chat.messageText.contains("ملصق", ignoreCase = true)) {
+                        "✨ Sticker"
+                    } else {
+                        "🖼️ Photo"
+                    }
                 }
 
                 "VIDEO" -> {
@@ -203,26 +208,32 @@ class SenderAdapter(
     }
 
     /**
-     * Removes WhatsApp's changing message-count suffix.
-     *
-     * Examples:
-     * Group (2 messages)
-     * Group (15 messages)
-     * Group (٣ رسائل)
+     * Removes WhatsApp's changing message-count suffix and handles group prefixes.
      */
     private fun normalizeSenderName(
         rawSenderName: String
     ): String {
 
         val messageCountPattern = Regex(
-            pattern =
-                """\s*\(\s*\p{Nd}+\s+(?:messages?|رسائل|رسالة)\s*\)\s*$""",
+            pattern = """\s*\(\s*\p{Nd}+\s+(?:messages?|رسائل|رسالة)[^)]*\)\s*""",
             option = RegexOption.IGNORE_CASE
         )
 
-        return rawSenderName
+        var title = rawSenderName
             .replace(messageCountPattern, "")
             .trim()
+
+        // Handle "Sender : Group Name" or "Sender @ Group Name"
+        if (title.contains(" : ")) {
+            title = title.substringAfterLast(" : ").trim()
+        } else if (title.contains(":")) {
+            val parts = title.split(":")
+            if (parts.size > 1 && parts[0].length < parts[1].length) {
+                title = parts[1].trim()
+            }
+        }
+
+        return title.trim()
     }
 
     private fun formatTime(

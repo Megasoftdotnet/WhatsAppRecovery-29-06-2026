@@ -563,18 +563,18 @@ class WhatsAppMediaStoreObserver(
     /**
      * Copy a WhatsApp media file from MediaStore into:
      *
-     * filesDir/captured_media/image
-     * filesDir/captured_media/video
-     * filesDir/captured_media/voice
-     * filesDir/captured_media/gif
+     * getExternalFilesDir(null)/RecoveredMedia/image
+     * getExternalFilesDir(null)/RecoveredMedia/video
+     * getExternalFilesDir(null)/RecoveredMedia/voice
+     * getExternalFilesDir(null)/RecoveredMedia/gif
      */
     private fun copyToAppStorage(
         row: MediaRow
     ): BackedUpMedia? {
 
         val destinationDirectory = File(
-            context.filesDir,
-            "captured_media/" +
+            context.getExternalFilesDir(null),
+            "RecoveredMedia/" +
                     row.kind.name.lowercase(Locale.ROOT)
         )
 
@@ -688,6 +688,8 @@ class WhatsAppMediaStoreObserver(
                 return null
             }
 
+            val isOutgoing = isOutgoingPath(row.sourcePath)
+
             return BackedUpMedia(
                 key = row.uniqueKey,
                 kind = row.kind,
@@ -695,7 +697,8 @@ class WhatsAppMediaStoreObserver(
                 originalUri = row.contentUri.toString(),
                 displayName = row.displayName,
                 relativePath = row.sourcePath,
-                detectedAt = System.currentTimeMillis()
+                detectedAt = System.currentTimeMillis(),
+                isOutgoing = isOutgoing
             )
 
         } catch (exception: Exception) {
@@ -807,7 +810,8 @@ class WhatsAppMediaStoreObserver(
     }
 
     /**
-     * Reject sent, temporary, hidden and thumbnail files.
+     * Reject temporary, hidden and thumbnail files.
+     * Sent files are accepted so that outgoing voice/video can be captured.
      */
     private fun isRejectedFile(
         displayName: String,
@@ -826,9 +830,14 @@ class WhatsAppMediaStoreObserver(
                 normalizedName.endsWith(".temp") ||
                 normalizedName.endsWith(".nomedia") ||
                 normalizedName.startsWith(".") ||
-                normalizedPath.contains("/sent/") ||
                 normalizedPath.contains("/private/") ||
                 normalizedPath.contains("/thumbnails/")
+    }
+
+    private fun isOutgoingPath(path: String?): Boolean {
+        if (path.isNullOrBlank()) return false
+        val normalized = path.replace("\\", "/").lowercase(Locale.ROOT)
+        return normalized.contains("/sent/")
     }
 
     /**
@@ -1544,6 +1553,34 @@ class WhatsAppMediaStoreObserver(
             null
         }
     }
+    /**
+     * Process a file directly (e.g. from FileObserver).
+     */
+    fun handleDirectFile(file: File) {
+        scope.launch(Dispatchers.IO) {
+            val path = file.absolutePath
+            val folderName = extractFolderName(path, null)
+            val kind = detectMediaKind(null, path, folderName, file.name)
+                ?: return@launch
+
+            val row = MediaRow(
+                id = -1,
+                contentUri = Uri.fromFile(file),
+                displayName = file.name,
+                mimeType = null,
+                sourcePath = path,
+                directFilePath = path,
+                folderName = folderName,
+                dateAddedSeconds = file.lastModified() / 1000,
+                dateModifiedSeconds = file.lastModified() / 1000,
+                sizeBytes = file.length(),
+                kind = kind
+            )
+
+            processMediaRow(row)
+        }
+    }
+
     private data class MediaRow(
         val id: Long,
         val contentUri: Uri,

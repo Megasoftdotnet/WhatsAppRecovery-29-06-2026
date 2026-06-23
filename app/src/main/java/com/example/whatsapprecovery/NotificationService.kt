@@ -1,7 +1,8 @@
 package com.example.whatsapprecovery
 
-import android.os.Build
 import android.app.Notification
+import android.os.Build
+import android.os.Environment
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
@@ -11,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.Locale
 import kotlin.math.abs
 
@@ -59,6 +61,8 @@ class NotificationService : NotificationListenerService() {
         AppDatabase.getDatabase(applicationContext)
     }
 
+    private val fileObservers = mutableListOf<WhatsAppMediaObserver>()
+
     override fun onCreate() {
         super.onCreate()
 
@@ -68,22 +72,26 @@ class NotificationService : NotificationListenerService() {
             context = applicationContext,
             scope = serviceScope
         ) { detectedMedia ->
-
+            // ... (existing callback logic)
             Log.d(
                 TAG,
                 "➡️ Observer callback received: " +
                         "name=${detectedMedia.displayName}, " +
                         "type=${detectedMedia.kind}, " +
-                        "path=${detectedMedia.localPath}"
+                        "path=${detectedMedia.localPath}, " +
+                        "outgoing=${detectedMedia.isOutgoing}"
             )
 
             try {
-                Log.d(
-                    TAG,
-                    "➡️ Calling mediaCorrelationEngine.addMedia()"
-                )
-
-                mediaCorrelationEngine.addMedia(detectedMedia)
+                if (detectedMedia.isOutgoing) {
+                    handleOutgoingMedia(detectedMedia)
+                } else {
+                    Log.d(
+                        TAG,
+                        "➡️ Calling mediaCorrelationEngine.addMedia()"
+                    )
+                    mediaCorrelationEngine.addMedia(detectedMedia)
+                }
 
                 Log.d(
                     TAG,
@@ -104,6 +112,38 @@ class NotificationService : NotificationListenerService() {
         }
 
         mediaObserver.register()
+        startFileObservers()
+    }
+
+    private fun startFileObservers() {
+        val storage = Environment.getExternalStorageDirectory().absolutePath
+        val folders = listOf(
+            // WhatsApp Stickers
+            "$storage/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Stickers" to "Stickers",
+            "$storage/WhatsApp/Media/WhatsApp Stickers" to "Stickers",
+            // WhatsApp Business Stickers
+            "$storage/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Stickers" to "Stickers",
+            "$storage/WhatsApp Business/Media/WhatsApp Business Stickers" to "Stickers",
+            // WhatsApp Voice Notes (Often have .nomedia)
+            "$storage/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes" to "Voice Notes",
+            "$storage/WhatsApp/Media/WhatsApp Voice Notes" to "Voice Notes",
+            // WhatsApp Business Voice Notes
+            "$storage/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Voice Notes" to "Voice Notes",
+            "$storage/WhatsApp Business/Media/WhatsApp Business Voice Notes" to "Voice Notes"
+        )
+
+        folders.forEach { (path, label) ->
+            val folder = File(path)
+            if (folder.exists()) {
+                Log.d(TAG, "📂 Starting FileObserver for $label: $path")
+                val observer = WhatsAppMediaObserver(path, label) { fullPath, _ ->
+                    Log.d(TAG, "🎯 FileObserver detected file: $fullPath")
+                    mediaObserver.handleDirectFile(File(fullPath))
+                }
+                observer.start()
+                fileObservers.add(observer)
+            }
+        }
     }
 
     override fun onListenerConnected() {
@@ -304,6 +344,46 @@ class NotificationService : NotificationListenerService() {
     }
 
     /**
+     * Handles media sent by the user (outgoing).
+     * These don't have incoming notifications, so we use ActiveChatTracker.
+     */
+    private fun handleOutgoingMedia(media: BackedUpMedia) {
+        val activeChat = ActiveChatTracker.currentChatName
+
+        val senderName = if (!activeChat.isNullOrBlank()) {
+            Log.d(TAG, "🎯 Outgoing media matched with active chat: $activeChat")
+            activeChat
+        } else {
+            Log.w(TAG, "⚠️ Outgoing media detected but no active chat found. Using 'Sent Media'")
+            "Sent Media"
+        }
+
+        val text = when (media.kind) {
+            MediaKind.VOICE -> "Voice message (Sent)"
+            MediaKind.VIDEO -> "Video (Sent)"
+            MediaKind.IMAGE -> "Photo (Sent)"
+            MediaKind.GIF -> "GIF (Sent)"
+        }
+
+        serviceScope.launch {
+            val deletedMessage = DeletedMessage(
+                senderName = senderName,
+                messageText = text,
+                timestamp = media.detectedAt,
+                messageType = media.kind.name,
+                mediaFilePath = media.localPath,
+                isDeleted = false,
+                isViewOnce = false
+            )
+
+            insertMessage(
+                message = deletedMessage,
+                successLog = "✅ Outgoing ${media.kind.name} saved for $senderName"
+            )
+        }
+    }
+
+    /**
      * Removes MIUI/WhatsApp prefixes and WhatsApp message-count suffixes.
      */
     private fun normalizeWhatsAppChatTitle(
@@ -315,15 +395,30 @@ class NotificationService : NotificationListenerService() {
             option = RegexOption.IGNORE_CASE
         )
 
+        // Improved regex to handle cases where "messages" might be followed by other text or brackets
         val messageCountSuffix = Regex(
-            pattern = """\s*\(\s*\p{Nd}+\s+(?:messages?|رسائل|رسالة)\s*\)\s*$""",
+            pattern = """\s*\(\s*\p{Nd}+\s+(?:messages?|رسائل|رسالة)[^)]*\)\s*""",
             option = RegexOption.IGNORE_CASE
         )
 
-        return rawTitle
+        var title = rawTitle
             .replace(appPrefix, "")
             .replace(messageCountSuffix, "")
             .trim()
+
+        // Handle "Sender : Group Name" or "Sender @ Group Name"
+        // In group notifications, sometimes the sender name is prefixed with a colon or tilde
+        if (title.contains(" : ")) {
+            title = title.substringAfterLast(" : ").trim()
+        } else if (title.contains(":")) {
+            // Check if it looks like "Name:Group"
+            val parts = title.split(":")
+            if (parts.size > 1 && parts[0].length < parts[1].length) {
+                title = parts[1].trim()
+            }
+        }
+
+        return title.trim()
     }
 
     /**
@@ -671,6 +766,9 @@ class NotificationService : NotificationListenerService() {
         if (::mediaObserver.isInitialized) {
             mediaObserver.unregister()
         }
+
+        fileObservers.forEach { it.stop() }
+        fileObservers.clear()
 
         serviceScope.cancel()
 

@@ -674,12 +674,26 @@ class MainActivity : AppCompatActivity() {
             database.messageDao().getFilteredSendersFlow(showAll).collectLatest { rawMessages ->
                 val processedSenders = rawMessages
                     .map { message ->
-                        val cleanName = if (message.senderName.contains(":")) {
-                            message.senderName.substringBefore(":").trim()
-                        } else {
-                            message.senderName
+                        var name = message.senderName
+                        
+                        // Handle "Sender : Group Name" or "Sender @ Group Name"
+                        if (name.contains(" : ")) {
+                            name = name.substringAfterLast(" : ").trim()
+                        } else if (name.contains(":")) {
+                            val parts = name.split(":")
+                            if (parts.size > 1 && parts[0].length < parts[1].length) {
+                                name = parts[1].trim()
+                            }
                         }
-                        message.copy(senderName = cleanName)
+                        
+                        // Remove message count suffixes like "(15 messages)"
+                        val messageCountSuffix = Regex(
+                            pattern = """\s*\(\s*\p{Nd}+\s+(?:messages?|رسائل|رسالة)[^)]*\)\s*""",
+                            option = RegexOption.IGNORE_CASE
+                        )
+                        name = name.replace(messageCountSuffix, "").trim()
+                        
+                        message.copy(senderName = name)
                     }
                     .groupBy { it.senderName }
                     .mapValues { (_, groupList) ->

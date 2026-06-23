@@ -51,7 +51,8 @@ class MediaCorrelationEngine {
     private data class MatchCandidate(
         val request: PendingRequest,
         val media: BackedUpMedia,
-        val timeDifferenceMs: Long
+        val timeDifferenceMs: Long,
+        val matchesActiveChat: Boolean
     )
 
     private val mutex = Mutex()
@@ -272,12 +273,16 @@ class MediaCorrelationEngine {
                     continue
                 }
 
+                val matchesActiveChat = 
+                    request.sender.equals(ActiveChatTracker.currentChatName, ignoreCase = true)
+
                 candidates.add(
                     MatchCandidate(
                         request = request,
                         media = media,
                         timeDifferenceMs =
-                            abs(mediaTimeDifference)
+                            abs(mediaTimeDifference),
+                        matchesActiveChat = matchesActiveChat
                     )
                 )
             }
@@ -288,14 +293,17 @@ class MediaCorrelationEngine {
         }
 
         /*
-         * Choose the closest notification/media pair first.
-         *
-         * If two candidates have the same difference, prefer the newer
-         * notification rather than an old pending notification.
+         * Choose the best notification/media pair.
+         * 
+         * 1. Prefer matches that correspond to the currently active chat on screen.
+         * 2. Then prefer the smallest time difference.
+         * 3. Finally, prefer the newer notification.
          */
         val sortedCandidates =
             candidates.sortedWith(
-                compareBy<MatchCandidate> {
+                compareByDescending<MatchCandidate> {
+                    it.matchesActiveChat
+                }.thenBy {
                     it.timeDifferenceMs
                 }.thenByDescending {
                     it.request.notificationTime

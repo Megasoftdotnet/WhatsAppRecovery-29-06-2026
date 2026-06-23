@@ -14,5 +14,6 @@ data class BackedUpMedia(
     val originalUri: String,
     val displayName: String,
     val relativePath: String?,
-    val detectedAt: Long
+    val detectedAt: Long,
+    val isOutgoing: Boolean = false
 )

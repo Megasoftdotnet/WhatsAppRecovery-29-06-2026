@@ -50,18 +50,19 @@ class MessageAdapter(private var messagesList: List<DeletedMessage>) :
 
         // 🌟 فحص نوع الرسالة بذكاء
 // 🌟 فحص نوع الرسالة بذكاء
-        val isVoice = message.messageType.contains("Voice", ignoreCase = true) ||
+        val isVoice = message.messageType.equals("VOICE", ignoreCase = true) ||
                 message.messageText.contains("Voice message", ignoreCase = true) ||
                 message.messageText.contains("مقطع صوتي", ignoreCase = true)
 
-        val isImage = message.messageType.contains("Photo", ignoreCase = true) ||
-                message.messageType.contains("GIF", ignoreCase = true) ||
+        val isImage = message.messageType.equals("IMAGE", ignoreCase = true) ||
+                message.messageType.equals("GIF", ignoreCase = true) ||
                 message.messageText.contains("Photo", ignoreCase = true) ||
                 message.messageText.contains("صورة", ignoreCase = true) ||
+                message.messageText.contains("Sticker", ignoreCase = true) ||
+                message.messageText.contains("ملصق", ignoreCase = true) ||
                 message.messageText.contains("GIF", ignoreCase = true)
 
-        // 🚀 إضافة فحص الفيديو
-        val isVideo = message.messageType.contains("Video", ignoreCase = true) ||
+        val isVideo = message.messageType.equals("VIDEO", ignoreCase = true) ||
                 message.messageText.contains("Video", ignoreCase = true) ||
                 message.messageText.contains("فيديو", ignoreCase = true)
 
