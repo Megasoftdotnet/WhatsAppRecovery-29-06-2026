@@ -146,6 +146,16 @@ class NotificationService : NotificationListenerService() {
         }
     }
 
+    override fun onStartCommand(intent: android.content.Intent?, flags: Int, startId: Int): Int {
+        Log.d(TAG, "NotificationService onStartCommand - action=${intent?.action}")
+        
+        if (intent?.action == "ACTION_SYNC_MEDIA") {
+            catchUpOnActiveNotifications()
+        }
+
+        return START_STICKY
+    }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
 
@@ -153,6 +163,33 @@ class NotificationService : NotificationListenerService() {
 
         if (::mediaObserver.isInitialized) {
             mediaObserver.register()
+        }
+
+        // Catch up on active notifications that might have been missed
+        catchUpOnActiveNotifications()
+    }
+
+    private fun catchUpOnActiveNotifications() {
+        serviceScope.launch {
+            try {
+                val activeNotifications = getActiveNotifications()
+                if (activeNotifications != null) {
+                    Log.d(TAG, "Catching up on ${activeNotifications.size} active notifications")
+                    for (sbn in activeNotifications) {
+                        onNotificationPosted(sbn)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to catch up on active notifications", e)
+            }
+        }
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        Log.e(TAG, "⚠️ Notification listener disconnected. Attempting to request rebind...")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            requestRebind(android.content.ComponentName(this, NotificationService::class.java))
         }
     }
 
@@ -752,12 +789,6 @@ class NotificationService : NotificationListenerService() {
         }
 
         return null
-    }
-
-    override fun onListenerDisconnected() {
-        super.onListenerDisconnected()
-
-        Log.e(TAG, "⚠️ Notification listener disconnected")
     }
 
     override fun onDestroy() {

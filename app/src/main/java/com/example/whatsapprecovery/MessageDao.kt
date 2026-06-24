@@ -152,6 +152,9 @@ interface MessageDao {
         includeAll: Int
     ): Flow<List<DeletedMessage>>
 
+    @Query("DELETE FROM deleted_messages WHERE id = :id")
+    suspend fun deleteMessageById(id: Int)
+
     @Query("DELETE FROM deleted_messages")
     suspend fun deleteAllMessages()
 

@@ -6,9 +6,12 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import java.io.File
+import android.widget.Toast
 
 class VoiceMessagesActivity : AppCompatActivity() {
 
@@ -24,7 +27,9 @@ class VoiceMessagesActivity : AppCompatActivity() {
         cbShowUnDeletedVoice = findViewById(R.id.cbShowUnDeletedVoice)
         recyclerView = findViewById(R.id.rvVoiceMessages)
         recyclerView.layoutManager = LinearLayoutManager(this)
-        messageAdapter = MessageAdapter(emptyList())
+        messageAdapter = MessageAdapter(emptyList()) { message ->
+            showDeleteMessageDialog(message)
+        }
         recyclerView.adapter = messageAdapter
 
         cbShowUnDeletedVoice.setOnCheckedChangeListener { _, _ ->
@@ -32,6 +37,31 @@ class VoiceMessagesActivity : AppCompatActivity() {
         }
 
         startObservingVoiceMessages()
+    }
+
+    private fun showDeleteMessageDialog(message: DeletedMessage) {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Delete Voice Message")
+            .setMessage("Are you sure you want to delete this recovered voice note?")
+            .setPositiveButton("Delete") { _, _ ->
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val database = AppDatabase.getDatabase(applicationContext)
+                    database.messageDao().deleteMessageById(message.id)
+                    
+                    message.mediaFilePath?.let { path ->
+                        val file = File(path)
+                        if (file.exists()) {
+                            file.delete()
+                        }
+                    }
+
+                    launch(Dispatchers.Main) {
+                        Toast.makeText(this@VoiceMessagesActivity, "Voice note deleted", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun startObservingVoiceMessages() {

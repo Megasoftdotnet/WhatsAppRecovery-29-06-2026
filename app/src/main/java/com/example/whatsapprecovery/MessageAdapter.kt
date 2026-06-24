@@ -15,7 +15,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class MessageAdapter(private var messagesList: List<DeletedMessage>) :
+class MessageAdapter(
+    private var messagesList: List<DeletedMessage>,
+    private val onItemLongClick: ((DeletedMessage) -> Unit)? = null
+) :
     RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private val VIEW_TYPE_RECEIVED = 1
@@ -71,9 +74,19 @@ class MessageAdapter(private var messagesList: List<DeletedMessage>) :
             holder.tvSenderName.visibility = View.VISIBLE
             holder.tvSenderName.text = message.senderName
             setupMessageContent(isVoice, isImage, isVideo, message, holder.tvMessage, holder.layoutAudio, holder.btnPlay, holder.btnSpeed, holder.ivMedia)
+            
+            holder.itemView.setOnLongClickListener {
+                onItemLongClick?.invoke(message)
+                true
+            }
         } else if (holder is SentMessageHolder) {
             holder.tvTime.text = formattedTime
             setupMessageContent(isVoice, isImage, isVideo, message, holder.tvMessage, holder.layoutAudio, holder.btnPlay, holder.btnSpeed, holder.ivMedia)
+            
+            holder.itemView.setOnLongClickListener {
+                onItemLongClick?.invoke(message)
+                true
+            }
         }
 
     }

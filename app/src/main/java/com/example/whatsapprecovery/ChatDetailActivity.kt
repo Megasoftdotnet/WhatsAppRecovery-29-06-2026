@@ -20,6 +20,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.io.File
@@ -97,7 +98,9 @@ class ChatDetailActivity : AppCompatActivity() {
         
         recyclerView = findViewById(R.id.rvChatMessages)
         recyclerView.layoutManager = LinearLayoutManager(this)
-        messageAdapter = MessageAdapter(emptyList())
+        messageAdapter = MessageAdapter(emptyList()) { message ->
+            showDeleteMessageDialog(message)
+        }
         recyclerView.adapter = messageAdapter
 
         lifecycleScope.launch {
@@ -109,6 +112,32 @@ class ChatDetailActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun showDeleteMessageDialog(message: DeletedMessage) {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Delete Message")
+            .setMessage("Are you sure you want to delete this recovered item?")
+            .setPositiveButton("Delete") { _, _ ->
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val database = AppDatabase.getDatabase(applicationContext)
+                    database.messageDao().deleteMessageById(message.id)
+                    
+                    // Also delete the physical file if it exists
+                    message.mediaFilePath?.let { path ->
+                        val file = File(path)
+                        if (file.exists()) {
+                            file.delete()
+                        }
+                    }
+
+                    launch(Dispatchers.Main) {
+                        Toast.makeText(this@ChatDetailActivity, "Item deleted", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun checkPermissions(): Boolean {
