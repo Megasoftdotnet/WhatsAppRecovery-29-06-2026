@@ -35,8 +35,8 @@ class WhatsAppMediaStoreObserver(
         private const val PROCESSED_CACHE_LIFETIME_MS = 10 * 60 * 1000L
 
         private const val MAX_ROWS_TO_CHECK = 40
-        private const val COPY_ATTEMPTS = 3
-        private const val COPY_RETRY_DELAY_MS = 1_500L
+        private const val COPY_ATTEMPTS = 5
+        private const val COPY_RETRY_DELAY_MS = 300L
     }
 
     private val resolver: ContentResolver

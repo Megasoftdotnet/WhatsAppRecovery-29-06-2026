@@ -65,7 +65,7 @@ class NotificationService : NotificationListenerService() {
 
     override fun onCreate() {
         super.onCreate()
-
+        startForegroundService()
         Log.d(TAG, "NotificationService created — sender-safe correlation enabled")
 
         mediaObserver = WhatsAppMediaStoreObserver(
@@ -113,6 +113,35 @@ class NotificationService : NotificationListenerService() {
 
         mediaObserver.register()
         startFileObservers()
+    }
+
+    private fun startForegroundService() {
+        val channelId = "recovery_service_channel"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = android.app.NotificationChannel(
+                channelId,
+                "WhatsApp Recovery Service",
+                android.app.NotificationManager.IMPORTANCE_LOW
+            )
+            val manager = getSystemService(android.app.NotificationManager::class.java)
+            manager.createNotificationChannel(channel)
+        }
+
+        val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            android.app.Notification.Builder(this, channelId)
+                .setContentTitle("WhatsApp Recovery Active")
+                .setContentText("Monitoring for deleted messages...")
+                .setSmallIcon(android.R.drawable.ic_menu_manage)
+                .build()
+        } else {
+            android.app.Notification.Builder(this)
+                .setContentTitle("WhatsApp Recovery Active")
+                .setContentText("Monitoring for deleted messages...")
+                .setSmallIcon(android.R.drawable.ic_menu_manage)
+                .build()
+        }
+
+        startForeground(1, notification)
     }
 
     private fun startFileObservers() {
@@ -362,6 +391,9 @@ class NotificationService : NotificationListenerService() {
                     "key=${sbn.key}"
         )
 
+        val isViewOnce = notificationText.contains("view once", ignoreCase = true) || 
+                         notificationText.contains("عرض لمرة واحدة", ignoreCase = true)
+
         if (mediaKind == null) {
             saveTextMessage(
                 senderName = senderName,
@@ -375,7 +407,8 @@ class NotificationService : NotificationListenerService() {
                 mediaKind = mediaKind,
                 correlationTime = correlationTime,
                 receivedAt = displayTime,
-                notificationKey = sbn.key
+                notificationKey = sbn.key,
+                isViewOnce = isViewOnce
             )
         }
     }
@@ -526,7 +559,8 @@ class NotificationService : NotificationListenerService() {
         mediaKind: MediaKind,
         correlationTime: Long,
         receivedAt: Long,
-        notificationKey: String
+        notificationKey: String,
+        isViewOnce: Boolean = false
     ) {
         val senderForMatch = senderName
         val textForMatch = messageText
@@ -534,6 +568,7 @@ class NotificationService : NotificationListenerService() {
         val timeForMatch = correlationTime
         val baseDisplayTime = receivedAt
         val keyForMatch = notificationKey
+        val viewOnceFlag = isViewOnce
 
         serviceScope.launch {
             Log.d(
@@ -580,7 +615,7 @@ class NotificationService : NotificationListenerService() {
                 messageType = kindForMatch.name,
                 mediaFilePath = matchedMedia?.localPath,
                 isDeleted = false,
-                isViewOnce = false
+                isViewOnce = viewOnceFlag
             )
 
             if (matchedMedia != null) {
@@ -675,6 +710,8 @@ class NotificationService : NotificationListenerService() {
                     text.contains("media") ||
                     text.contains("picture") ||
                     text.contains("sticker") ||
+                    text.contains("view once") ||
+                    text.contains("عرض لمرة واحدة") ||
                     text.contains("صورة") ||
                     text.contains("وسائط") ||
                     text.contains("ملصق") ||

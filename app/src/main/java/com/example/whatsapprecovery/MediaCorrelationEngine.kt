@@ -17,11 +17,9 @@ class MediaCorrelationEngine {
 
         /*
          * Wait before assigning a media file.
-         *
-         * On some WhatsApp Business versions, the physical media file
-         * appears several seconds before the final notification.
+         * Reduced for maximum recovery speed of "deleted immediately" messages.
          */
-        private const val MATCH_STABILIZATION_MS = 6_000L
+        private const val MATCH_STABILIZATION_MS = 500L
 
         /*
          * A media file may appear shortly before its notification.

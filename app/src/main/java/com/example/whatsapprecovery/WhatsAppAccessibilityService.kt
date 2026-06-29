@@ -10,6 +10,13 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     private val TAG = "AccessibilityService"
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        updateHeartbeat()
+        
+        // Log event for debugging if service seems idle
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            Log.d("BugTracker", "Accessibility Heartbeat: Window changed")
+        }
+
         if (event == null) return
 
         val packageName = event.packageName?.toString()
@@ -82,5 +89,11 @@ class WhatsAppAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         Log.d(TAG, "👀 Accessibility Service Connected")
+        updateHeartbeat()
+    }
+
+    private fun updateHeartbeat() {
+        val prefs = getSharedPreferences("ServiceHealth", android.content.Context.MODE_PRIVATE)
+        prefs.edit().putLong("last_accessibility_heartbeat", System.currentTimeMillis()).apply()
     }
 }

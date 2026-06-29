@@ -76,6 +76,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    private lateinit var tvAccessibilityStatus: TextView
+    private lateinit var btnFixAccessibility: Button
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -87,6 +90,8 @@ class MainActivity : AppCompatActivity() {
         val btnOpenDrawer = findViewById<ImageButton>(R.id.btnOpenDrawer)
 
         tvServiceStatus = findViewById(R.id.tvServiceStatus)
+        tvAccessibilityStatus = findViewById(R.id.tvAccessibilityStatus) // New status line
+        btnFixAccessibility = findViewById(R.id.btnFixAccessibility) // New button in UI
         val btnEnableNotification = findViewById<Button>(R.id.btnEnableNotificationAccess)
         val btnEnableFileAccess = findViewById<Button>(R.id.btnEnableFileAccess)
         btnOpenMediaFolder = findViewById(R.id.btnOpenMediaFolder)
@@ -522,7 +527,9 @@ class MainActivity : AppCompatActivity() {
         } else {
             true
         }
+        val isAccessibilityActive = isAccessibilityServiceRunning()
 
+        // 🟢 Notification & File Status
         if (hasNotification && hasFileAccess) {
             tvServiceStatus.text = "✅ SERVICE ACTIVE"
             tvServiceStatus.setTextColor(ContextCompat.getColor(this, android.R.color.holo_green_dark))
@@ -533,6 +540,59 @@ class MainActivity : AppCompatActivity() {
             tvServiceStatus.text = "⚠️ ENABLE FILE ACCESS"
             tvServiceStatus.setTextColor(ContextCompat.getColor(this, android.R.color.holo_orange_dark))
         }
+
+        // 🔵 Accessibility Status
+        if (isAccessibilityActive) {
+            tvAccessibilityStatus.text = "✅ Accessibility: Working"
+            tvAccessibilityStatus.setTextColor(ContextCompat.getColor(this, android.R.color.holo_green_dark))
+            btnFixAccessibility.visibility = android.view.View.VISIBLE
+            btnFixAccessibility.text = "Battery Settings"
+            btnFixAccessibility.setOnClickListener {
+                openBatteryOptimizationSettings()
+            }
+        } else {
+            tvAccessibilityStatus.text = "⚠️ Accessibility: Not Working"
+            tvAccessibilityStatus.setTextColor(ContextCompat.getColor(this, android.R.color.holo_red_dark))
+            btnFixAccessibility.visibility = android.view.View.VISIBLE
+            btnFixAccessibility.text = "Fix Now"
+            btnFixAccessibility.setOnClickListener {
+                openAccessibilitySettings()
+            }
+        }
+    }
+
+    private fun openBatteryOptimizationSettings() {
+        try {
+            val intent = android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            startActivity(intent)
+        } catch (e: Exception) {
+            val intent = android.content.Intent(android.provider.Settings.ACTION_SETTINGS)
+            startActivity(intent)
+        }
+    }
+
+    private fun isAccessibilityServiceRunning(): Boolean {
+        // Check 1: Is it enabled in settings?
+        val am = getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager
+        val enabledServices = am.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+        var isEnabled = false
+        for (service in enabledServices) {
+            if (service.resolveInfo.serviceInfo.packageName == packageName &&
+                service.resolveInfo.serviceInfo.name.contains("WhatsAppAccessibilityService")) {
+                isEnabled = true
+                break
+            }
+        }
+
+        if (!isEnabled) return false
+
+        // Check 2: Real Heartbeat (Is the process actually alive?)
+        val prefs = getSharedPreferences("ServiceHealth", android.content.Context.MODE_PRIVATE)
+        val lastHeartbeat = prefs.getLong("last_accessibility_heartbeat", 0L)
+        val now = System.currentTimeMillis()
+
+        // If the service hasn't checked in for 2 minutes, consider it "Frozen"
+        return (now - lastHeartbeat) < 120_000
     }
 
     private fun isNotificationServiceEnabled(): Boolean {

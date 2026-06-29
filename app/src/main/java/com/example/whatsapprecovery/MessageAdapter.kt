@@ -9,6 +9,7 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.content.FileProvider
 import androidx.recyclerview.widget.RecyclerView
 import java.io.File
 import java.text.SimpleDateFormat
@@ -140,23 +141,25 @@ class MessageAdapter(
                 // 🚀 برمجة الضغطة لفتح الصورة أو الفيديو بالشاشة الكاملة
                 ivMedia.setOnClickListener {
                     try {
-                        // كود ذكي لتجاوز حماية الملفات في أندرويد وفتحها مباشرة
-                        val builder = android.os.StrictMode.VmPolicy.Builder()
-                        android.os.StrictMode.setVmPolicy(builder.build())
+                        val file = File(path)
+                        val contentUri: Uri = FileProvider.getUriForFile(
+                            ivMedia.context,
+                            "${ivMedia.context.packageName}.fileprovider",
+                            file
+                        )
 
                         val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
-                        val uri = android.net.Uri.fromFile(File(path))
-
+                        
                         if (isVideo) {
-                            intent.setDataAndType(uri, "video/*")
+                            intent.setDataAndType(contentUri, "video/*")
                         } else {
-                            intent.setDataAndType(uri, "image/*")
+                            intent.setDataAndType(contentUri, "image/*")
                         }
 
                         intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         ivMedia.context.startActivity(intent)
                     } catch (e: Exception) {
-                        android.widget.Toast.makeText(ivMedia.context, "❌ لا يوجد تطبيق لفتح هذا الملف", android.widget.Toast.LENGTH_SHORT).show()
+                        android.widget.Toast.makeText(ivMedia.context, "❌ لا يوجد تطبيق لفتح هذا الملف أو الملف معطوب", android.widget.Toast.LENGTH_SHORT).show()
                     }
                 }
             } else {
